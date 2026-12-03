@@ -32,6 +32,17 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
+    static constexpr std::array<const char*, anks::patchFields.size()> patchParameterIds {
+        "detuneA", "widthA", "motionA", "detuneB", "widthB", "motionB",
+        "mix", "cutoff", "resonance", "drive", "attack", "release", "output",
+        "tuneA", "densityA", "shapeA", "tuneB", "densityB", "shapeB",
+        "lfoRate", "lfoDepth", "delayMix", "delayTime", "delayFeedback",
+        "lfoMix", "lfoShape", "lfoDetune", "lfoWave", "lfoPoly", "velocityShape", "wheelCutoff"
+    };
+    static juce::StringArray voiceBudgetChoices();
+    int getVoiceBudget() const noexcept;
+    int getActiveVoiceCount() const noexcept { return activeVoiceCount.load (std::memory_order_relaxed); }
+
     juce::AudioProcessorValueTreeState parameters;
     void captureScene (int sceneIndex);
     void recallScene (int sceneIndex);
@@ -46,22 +57,28 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout();
     anks::Patch readLivePatch() const noexcept;
-    static constexpr int patchFieldCount = 24;
+    static constexpr auto patchFieldCount = anks::patchFields.size();
     std::array<const std::atomic<float>*, patchFieldCount> liveValues {};
     const std::atomic<float>* morphEnabled = nullptr;
     const std::atomic<float>* morphX = nullptr;
     const std::atomic<float>* morphY = nullptr;
+    const std::atomic<float>* voiceBudget = nullptr;
+    const std::atomic<float>* oscillatorQuality = nullptr;
     struct AtomicScene
     {
         std::array<std::atomic<float>, patchFieldCount> data {};
         std::atomic<unsigned> generation { 0 };
         void store (const anks::Patch& p) noexcept;
         anks::Patch load() const noexcept;
-        bool tryLoad (anks::Patch& destination) const noexcept;
+        bool tryLoad (anks::Patch& destination, unsigned* knownGeneration = nullptr) const noexcept;
     };
     std::array<AtomicScene, 4> scenes {};
     mutable std::mutex sceneWriteMutex;
     std::array<anks::Patch, 4> audioScenes {};
+    std::array<unsigned, 4> audioGenerations {};
+    anks::Patch cachedMorph;
+    float lastMorphX = -1.0f, lastMorphY = -1.0f;
+    std::atomic<int> activeVoiceCount { 0 };
     std::atomic<bool> auditionChord { false };
     std::atomic<float> outputPeak { 0.0f };
     std::atomic<float> appliedCutoff { 9500.0f };

@@ -1,6 +1,6 @@
-# ANKS LABS — SWARM / 01 (version v0.7)
+# ANKS LABS — SWARM / 01 (version v0.8)
 
-Un **synthétiseur original** à deux essaims de dents de scie et morphing XY. Son esthétique graphique se rapproche volontairement de la philosophie colorée, expressive et immédiate de Native Instruments Super*Saw, **sans reprendre son interface exacte, sa marque ou son code propriétaire**.
+Un **synthétiseur ANKS Labs** à deux essaims de dents de scie et morphing XY. Les banques rose et verte encadrent le pad central, dans l’esprit de l’organisation de Native Instruments Super*Saw.
 
 **Statut.** Cette version reprend la passation ANKS Labs. Le projet cible
 Windows x64 en VST3 et en standalone portable. Le chargement dans Ableton Live
@@ -8,8 +8,8 @@ doit être vérifié sur la machine cible.
 
 ## Fonctionnalités présentes dans le code
 
-- Deux bancs A (rose) / B (vert), **7 oscillateurs PolyBLEP chacun**.
-- Huit voix maximum, MIDI note-on/note-off, pitch bend (± 2 demi-tons), sustain CC64, all-notes-off.
+- Deux bancs A (rose) / B (vert), jusqu’à **7 oscillateurs chacun**, avec deux qualités DSP.
+- Plafond de **1, 2, 4, 8, 12 ou 16 notes**, compteur de notes actives, pitch bend (±2 demi-tons), sustain CC64 et molette CC1.
 - Detune (0–60 cents), écartement stéréo et mouvement libre par banc.
 - Mélange A/B ; filtre passe-bas résonant SVF ; drive tanh ; enveloppe attack/release.
 - MORPH XY : 4 scènes A, B, C, D ; interpolation bilinéaire ; fréquence de filtre interpolée logarithmiquement.
@@ -86,6 +86,25 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
    Décochez MORPH pour retrouver les réglages LIVE.
 5. Enregistrez le projet Ableton pour conserver les paramètres et les scènes.
 
+## Polyphonie, modulation et qualité v0.8
+
+- En haut, **Voix** indique les notes réellement calculées, relâchements
+  compris. Le menu fixe le plafond par instance. Essayez **4 + Éco** pour
+  alléger une session et **8 ou 16 + Précis** pour des accords denses.
+- **Modulation** donne accès au LFO triangle–sinus, à ses envois bipolaires
+  vers Mix, Onde et Detune, à la transition global → par voix et aux routages
+  de vélocité et de molette. Le filtre reste global. Le délai a son panneau.
+- **Précis** réduit le repliement dans l’aigu et sur les fortes saturations.
+  Les scènes contiennent les routages de modulation. Le budget de voix et la
+  qualité sont enregistrés pour l’instance entière.
+- Le geste sur les potards de fréquence et de temps est logarithmique.
+  Maintenez **Maj** pour régler finement. Le double-clic revient à la valeur
+  par défaut. Les paramètres d’automation existants gardent leur échelle hôte.
+- Le bus stéréo traverse le filtre, le drive et le délai avant la sortie L/R
+  du plugin. Dans Live, la destination suivante dépend du routage de la piste.
+
+[Étude des références, mesures CPU/DSP et trajet du bus](docs/RECHERCHE_SUPERSAW.md)
+
 ## Courbes et réponse v0.6
 
 Les banques affichent la forme théorique d’un oscillateur après le réglage
@@ -96,16 +115,15 @@ ensuite trois constantes de relâchement. Le panneau LFO affiche la
 fréquence de coupure appliquée par le moteur. Le mix et la sortie utilisent
 une constante de lissage de 4 ms. Les autres réglages conservent 12 ms.
 
-## Transformations v0.4
+## Banques et scènes d’usine
 
 - Chaque banque peut être transposée sur deux octaves, passer progressivement
   d’un oscillateur à sept, et mélanger dent de scie et impulsion.
-- Le LFO triangulaire fait varier le cutoff. Le délai stéréo croisé ajoute des
-  répétitions d’un côté puis de l’autre. Les deux sont réglables séparément.
+- Le délai stéréo croisé ajoute des répétitions d’un côté puis de l’autre.
 - Les quatre coins d’usine explorent une basse resserrée, une nappe à l’octave,
   une texture mobile et un son pulsé. CAP A–D mémorise aussi les nouveaux réglages.
 - Les identifiants d’automation et les 13 champs de scène d’origine gardent
-  leur ordre. Les anciens snapshots chargent les nouveaux champs au neutre.
+  leur ordre. Les anciens snapshots chargent les nouvelles modulations au neutre.
 
 ## Test sans JUCE (réalisé)
 
@@ -125,7 +143,8 @@ Source/DSP/SwarmEngine.h      moteur audio pur C++17
 Source/PluginProcessor.*      VST3 / gestion MIDI / état / scènes
 Source/PluginEditor.*         interface graphique JUCE
 Tests/test_dsp.cpp            test DSP et rendu WAV
-Tests/stress_dsp.cpp          test des cas extrêmes / fréquences
+Tests/stress_dsp.cpp          stress audio en deux qualités
+Tests/test_quality.cpp        spectre, voix et cutoff
 Tests/preview.wav             rendu de test de 4 secondes
 BUILD_WINDOWS.bat             compilation Windows en un clic
 CMakeLists.txt                configuration CMake/JUCE
@@ -139,11 +158,8 @@ CMakeLists.txt                configuration CMake/JUCE
 - **JUCE est distribué sous double licence AGPLv3/commerciale** et n'est pas inclus dans cette archive. Il existe une formule Starter gratuite sous conditions d'éligibilité. Pour distribuer un **binaire fermé**, la licence JUCE applicable doit être vérifiée, même si le plugin est gratuit. Voir https://juce.com/get-juce/ et https://github.com/juce-framework/JUCE/blob/master/LICENSE.md.
 - Le code de SWARM / 01 n'inclut ni sons, ni presets, ni ressources protégées de Native Instruments.
 
-## Limitations connues et améliorations prévues
+## Validation restante
 
-- Compilation VST3 Windows à valider (impossible à effectuer dans l'environnement Linux sans JUCE installé).
-- Pas encore de preset browser, de chorus, delay, réverbération, arpégiateur ou quantification d'accords.
-- Nombre d'oscillateurs fixe à 7 par banc pour contenir la charge CPU.
-- Pas de comparaison sonore A/B avec Super*Saw ; l'instrument n'est pas annoncé comme une reproduction à l'identique.
-- Pas encore de mesure d'aliasing, de profiler CPU ni de test d'automatisation à l'échantillon près dans un DAW.
-- Le thread audio conserve la scène précédente si une capture coïncide avec sa lecture.
+- Compiler cette version pour Windows et vérifier son utilisation dans Ableton Live et dans le standalone portable.
+- Mesurer la charge en multi-instance, les automations rapides et l’aliasing en session musicale, en complément du banc Linux.
+- Comparer les signatures sonores de SWARM et Super*Saw avec un même jeu de notes et des réglages comparables.

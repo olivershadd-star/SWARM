@@ -20,7 +20,7 @@ private:
     class MorphPad;
     SwarmProcessor& processor;
     Theme theme;
-    std::array<std::unique_ptr<Control>, 24> controls;
+    std::array<std::unique_ptr<Control>, anks::patchFields.size()> controls;
     std::unique_ptr<MorphPad> pad;
     std::array<juce::TextButton, 4> recallButtons, saveButtons;
     juce::TextButton hearA { "A seul" }, hearB { "B seul" };
@@ -28,7 +28,12 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> morphAttachment;
     juce::TextButton audition { "Jouer un accord" };
     std::unique_ptr<juce::MidiKeyboardComponent> keyboard;
-    juce::Label modeLabel;
+    juce::Label modeLabel, voiceCount;
+    juce::ComboBox voiceBudget, dspQuality;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> voiceAttachment, qualityAttachment;
+    juce::TextButton modulationTab { "Modulation" }, effectsTab { "Delay" };
+    bool showingModulation = true;
+    void selectLowerPanel (bool modulation);
     juce::Rectangle<int> header, bankA, bankB, morphPanel, master, keyboardRow;
     bool viewingMorph = false;
     int editedScene = 0;

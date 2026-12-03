@@ -5,20 +5,8 @@ namespace
 {
 using Patch = anks::Patch;
 constexpr size_t originalPatchFieldCount = 13;
-constexpr std::array<const char*, 24> patchIds {
-    "detuneA", "widthA", "motionA", "detuneB", "widthB", "motionB",
-    "mix", "cutoff", "resonance", "drive", "attack", "release", "output",
-    "tuneA", "densityA", "shapeA", "tuneB", "densityB", "shapeB",
-    "lfoRate", "lfoDepth", "delayMix", "delayTime", "delayFeedback"
-};
-constexpr std::array<float Patch::*, patchIds.size()> patchFields {
-    &Patch::detuneA, &Patch::widthA, &Patch::motionA,
-    &Patch::detuneB, &Patch::widthB, &Patch::motionB,
-    &Patch::mix, &Patch::cutoff, &Patch::resonance,
-    &Patch::drive, &Patch::attack, &Patch::release, &Patch::output,
-    &Patch::tuneA, &Patch::densityA, &Patch::shapeA, &Patch::tuneB, &Patch::densityB, &Patch::shapeB,
-    &Patch::lfoRate, &Patch::lfoDepth, &Patch::delayMix, &Patch::delayTime, &Patch::delayFeedback
-};
+constexpr auto& patchIds = SwarmProcessor::patchParameterIds;
+constexpr auto& patchFields = anks::patchFields;
 
 std::array<Patch, 4> factoryScenes()
 {
@@ -51,6 +39,10 @@ std::array<Patch, 4> factoryScenes()
     p[2].delayTime = 0.44f; p[2].delayFeedback = 0.53f;
     p[3].shapeA = 0.9f; p[3].shapeB = 0.36f; p[3].densityB = 4.0f;
     p[3].lfoRate = 4.2f; p[3].lfoDepth = 0.64f; p[3].delayMix = 0.36f;
+    p[1].velocityShape = 0.25f; p[1].wheelCutoff = 0.30f;
+    p[2].lfoMix = 0.30f; p[2].lfoShape = 0.22f; p[2].lfoWave = 1.0f; p[2].lfoPoly = 0.9f;
+    p[3].lfoDetune = 0.53f; p[3].lfoShape = -0.46f; p[3].lfoMix = -0.32f;
+    p[3].lfoPoly = 0.42f; p[3].wheelCutoff = -0.48f;
     return p;
 }
 }
@@ -71,15 +63,17 @@ anks::Patch SwarmProcessor::AtomicScene::load() const noexcept
     return p;
 }
 
-bool SwarmProcessor::AtomicScene::tryLoad (Patch& destination) const noexcept
+bool SwarmProcessor::AtomicScene::tryLoad (Patch& destination, unsigned* knownGeneration) const noexcept
 {
     const auto before = generation.load();
-    if ((before & 1u) != 0)
+    if ((before & 1u) != 0 || (knownGeneration != nullptr && before == *knownGeneration))
         return false;
     const auto candidate = load();
     if (before != generation.load())
         return false;
     destination = candidate;
+    if (knownGeneration != nullptr)
+        *knownGeneration = before;
     return true;
 }
 
@@ -119,7 +113,33 @@ juce::AudioProcessorValueTreeState::ParameterLayout SwarmProcessor::makeParamete
     add ("delayMix", "Delay Mix", 0.0f, 0.75f, 0.0f);
     add ("delayTime", "Delay Time", 0.04f, 0.8f, 0.28f);
     add ("delayFeedback", "Delay Feedback", 0.0f, 0.78f, 0.32f);
+    add ("lfoMix", "LFO to Swarm Mix", -1.0f, 1.0f, 0.0f);
+    add ("lfoShape", "LFO to Wave Shape", -1.0f, 1.0f, 0.0f);
+    add ("lfoDetune", "LFO to Detune", -1.0f, 1.0f, 0.0f);
+    add ("lfoWave", "LFO Triangle to Sine", 0.0f, 1.0f, 0.0f);
+    add ("lfoPoly", "LFO Global to Per Voice", 0.0f, 1.0f, 0.0f);
+    add ("velocityShape", "Velocity to Wave Shape", -1.0f, 1.0f, 0.0f);
+    add ("wheelCutoff", "Mod Wheel to Filter", -1.0f, 1.0f, 0.0f);
+    const auto globalSetting = juce::AudioParameterChoiceAttributes{}.withAutomatable (false);
+    layout.add (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID {"voiceBudget", 1}, "Voice Budget", voiceBudgetChoices(), 3, globalSetting));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID {"oscQuality", 1}, "DSP Quality", juce::StringArray {"Eco", "Precise"}, 1, globalSetting));
     return layout;
+}
+
+juce::StringArray SwarmProcessor::voiceBudgetChoices()
+{
+    juce::StringArray choices;
+    for (const int count : anks::voiceBudgets)
+        choices.add (juce::String (count));
+    return choices;
+}
+
+int SwarmProcessor::getVoiceBudget() const noexcept
+{
+    const int choice = juce::roundToInt (voiceBudget->load (std::memory_order_relaxed));
+    return anks::voiceBudgets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (anks::voiceBudgets.size()) - 1, choice))];
 }
 
 SwarmProcessor::SwarmProcessor()
@@ -131,6 +151,8 @@ SwarmProcessor::SwarmProcessor()
     morphEnabled = parameters.getRawParameterValue ("morphOn");
     morphX = parameters.getRawParameterValue ("morphX");
     morphY = parameters.getRawParameterValue ("morphY");
+    voiceBudget = parameters.getRawParameterValue ("voiceBudget");
+    oscillatorQuality = parameters.getRawParameterValue ("oscQuality");
     const auto defaults = factoryScenes();
     audioScenes = defaults;
     for (size_t i = 0; i < scenes.size(); ++i) scenes[i].store (defaults[i]);
@@ -162,13 +184,19 @@ void SwarmProcessor::prepareToPlay (double sampleRate, int)
     auditionChord.store (false, std::memory_order_relaxed);
     chordPlaying = false;
     outputPeak.store (0.0f, std::memory_order_relaxed);
-    engine.setPatch (readLivePatch());
+    engine.setPatch (getEffectivePatch());
+    engine.setQuality (oscillatorQuality->load (std::memory_order_relaxed) >= 0.5f ? anks::Quality::precise : anks::Quality::eco);
     engine.prepare (sampleRate);
     samplesPerMeterDecaySecond = std::max (1.0, sampleRate);
-    engine.setVoiceLimit (8);
+    engine.setVoiceLimit (getVoiceBudget());
+    activeVoiceCount.store (0, std::memory_order_relaxed);
 }
 
-void SwarmProcessor::releaseResources() { engine.allNotesOff(); }
+void SwarmProcessor::releaseResources()
+{
+    engine.allNotesOff();
+    activeVoiceCount.store (0, std::memory_order_relaxed);
+}
 
 bool SwarmProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
@@ -260,16 +288,27 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     anks::Patch target;
     if (morphEnabled->load (std::memory_order_relaxed) >= 0.5f)
     {
+        const float x = morphX->load (std::memory_order_relaxed);
+        const float y = morphY->load (std::memory_order_relaxed);
+        bool changed = x != lastMorphX || y != lastMorphY;
         for (size_t i = 0; i < scenes.size(); ++i)
-            scenes[i].tryLoad (audioScenes[i]);
-        target = anks::interpolateScenes (audioScenes, morphX->load (std::memory_order_relaxed),
-                                           morphY->load (std::memory_order_relaxed));
+            if (scenes[i].tryLoad (audioScenes[i], &audioGenerations[i]))
+                changed = true;
+        if (changed)
+        {
+            lastMorphX = x;
+            lastMorphY = y;
+            cachedMorph = anks::interpolateScenes (audioScenes, x, y);
+        }
+        target = cachedMorph;
     }
     else
     {
         target = readLivePatch();
     }
     engine.setPatch (target);
+    engine.setVoiceLimit (getVoiceBudget());
+    engine.setQuality (oscillatorQuality->load (std::memory_order_relaxed) >= 0.5f ? anks::Quality::precise : anks::Quality::eco);
     if (wrapperType == wrapperType_Standalone)
     {
         for (size_t i = 0; i < keyboardVelocity.size(); ++i)
@@ -302,18 +341,24 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     {
         while (event != end && (*event).samplePosition <= sample)
         {
-            const auto message = (*event).getMessage();
-            if (message.isNoteOn())
-                engine.noteOn (message.getNoteNumber(), message.getVelocity() / 127.0f);
-            else if (message.isNoteOff())
-                engine.noteOff (message.getNoteNumber());
-            else if (message.isPitchWheel())
-                engine.setPitchBend (message.getPitchWheelValue());
-            else if (message.isController() && message.getControllerNumber() == 64)
-                engine.setSustainPedal (message.getControllerValue() >= 64);
-            else if (message.isAllNotesOff() || message.isAllSoundOff())
-                engine.allNotesOff();
+            const auto metadata = *event;
             ++event;
+            // Events used here fit in three bytes. Ignore SysEx before constructing a MidiMessage.
+            if (metadata.numBytes > 3)
+                continue;
+            const auto message = metadata.getMessage();
+            if (message.isNoteOn())
+                engine.noteOn (message.getNoteNumber(), message.getFloatVelocity(), message.getChannel());
+            else if (message.isNoteOff())
+                engine.noteOff (message.getNoteNumber(), message.getChannel());
+            else if (message.isPitchWheel())
+                engine.setPitchBend (message.getPitchWheelValue(), message.getChannel());
+            else if (message.isController() && message.getControllerNumber() == 64)
+                engine.setSustainPedal (message.getControllerValue() >= 64, message.getChannel());
+            else if (message.isController() && message.getControllerNumber() == 1)
+                engine.setModWheel (message.getControllerValue());
+            else if (message.isAllNotesOff() || message.isAllSoundOff())
+                engine.allNotesOff (message.getChannel());
         }
         engine.renderSample (left[sample], right[sample]);
         peak = std::max ({peak, std::abs (left[sample]), std::abs (right[sample])});
@@ -322,6 +367,7 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     const auto decay = static_cast<float> (std::exp (-numSamples / (0.175 * samplesPerMeterDecaySecond)));
     outputPeak.store (std::max (peak, previousPeak * decay), std::memory_order_relaxed);
     appliedCutoff.store (engine.getFilterCutoff(), std::memory_order_relaxed);
+    activeVoiceCount.store (engine.getActiveVoiceCount(), std::memory_order_relaxed);
 }
 
 void SwarmProcessor::getStateInformation (juce::MemoryBlock& destination)
@@ -373,17 +419,24 @@ void SwarmProcessor::setStateInformation (const void* data, int size)
         }
         // Keep only APVTS data in the parameter tree. Scene values are managed atomically.
         if (scenesNode.isValid()) restored.removeChild (scenesNode, nullptr);
+        const auto appendMissing = [&restored] (const char* id, float value)
+        {
+            if (restored.getChildWithProperty ("id", id).isValid())
+                return;
+            juce::ValueTree entry { "PARAM" };
+            entry.setProperty ("id", id, nullptr);
+            entry.setProperty ("value", value, nullptr);
+            restored.addChild (entry, -1, nullptr);
+        };
         for (size_t i = originalPatchFieldCount; i < patchIds.size(); ++i)
         {
             const auto* id = patchIds[i];
-            if (restored.getChildWithProperty ("id", id).isValid())
-                continue;
             const auto* parameter = parameters.getParameter (id);
-            juce::ValueTree entry { "PARAM" };
-            entry.setProperty ("id", id, nullptr);
-            entry.setProperty ("value", parameter->convertFrom0to1 (parameter->getDefaultValue()), nullptr);
-            restored.addChild (entry, -1, nullptr);
+            appendMissing (id, parameter->convertFrom0to1 (parameter->getDefaultValue()));
         }
+        // Old projects retain the original oscillator mode and eight-note limit.
+        appendMissing ("voiceBudget", 3.0f);
+        appendMissing ("oscQuality", 0.0f);
         parameters.replaceState (restored);
     }
 }

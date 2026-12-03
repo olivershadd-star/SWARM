@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ANKS_Swarm_01 VERSION 0.7.0 LANGUAGES C CXX)
+project(ANKS_Swarm_01 VERSION 0.8.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,7 @@ target_sources(ANKS_Swarm_01 PRIVATE
     Source/PluginEditor.h
     Source/PluginEditor.cpp
     Source/DSP/SwarmEngine.h
+    Source/DSP/BandLimited.h
 )
 
 if (MSVC)
@@ -79,6 +80,9 @@ if (ANKS_BUILD_DSP_TESTS)
     add_executable(swarm_dsp_stress Tests/stress_dsp.cpp Source/DSP/SwarmEngine.h)
     target_compile_features(swarm_dsp_stress PRIVATE cxx_std_17)
     add_test(NAME SwarmStress COMMAND swarm_dsp_stress)
+    add_executable(swarm_quality_test Tests/test_quality.cpp)
+    target_compile_features(swarm_quality_test PRIVATE cxx_std_17)
+    add_test(NAME SwarmQuality COMMAND swarm_quality_test)
     add_executable(swarm_controls_test Tests/test_controls.cpp)
     target_link_libraries(swarm_controls_test PRIVATE ANKS_Swarm_01)
     target_include_directories(swarm_controls_test PRIVATE

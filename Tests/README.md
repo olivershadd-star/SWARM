@@ -17,3 +17,10 @@ g++ -std=c++17 -O2 -Wall -Wextra -pedantic Tests/test_dsp.cpp -o swarm_test
 Le programme vérifie les quatre coins du Morpher, la sortie audio numérique (aucun NaN) et écrit 4 secondes d'une séquence de test en WAV stéréo 16 bits.
 
 Test de stress additionnel : `g++ -std=c++17 -O2 Tests/stress_dsp.cpp -o swarm_stress && ./swarm_stress`.
+
+
+`test_quality.cpp` vérifie le repliement spectral du Saw/Pulse et du drive,
+le plafond de notes, la pédale par canal et l’excursion de cutoff.
+Compiler avec `g++ -std=c++17 -O3 Tests/test_quality.cpp -o swarm_quality`,
+puis exécuter `./swarm_quality`. La suite `SwarmControls` nécessite JUCE
+et vérifie aussi le chemin éditeur → paramètre → signal et la reprise d’état.

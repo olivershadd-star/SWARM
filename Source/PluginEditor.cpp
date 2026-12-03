@@ -178,12 +178,18 @@ public:
         label.setColour (juce::Label::textColourId, ink);
         addAndMakeVisible (label);
 
-        const auto configure = [this, &name, colour] (juce::Slider& dial, const juce::String& id)
+        const auto& parameter = *processor.parameters.getParameter (key);
+        const auto range = parameter.getNormalisableRange();
+        const auto defaultValue = parameter.convertFrom0to1 (parameter.getDefaultValue());
+        const auto configure = [this, &name, colour, defaultValue] (juce::Slider& dial, const juce::String& componentId)
         {
-            dial.setComponentID (id);
+            dial.setComponentID (componentId);
             dial.setTitle (name);
             dial.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
             dial.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+            dial.setDoubleClickReturnValue (true, defaultValue);
+            dial.setMouseDragSensitivity (240);
+            dial.setVelocityModeParameters (0.32, 1, 0.0, true, juce::ModifierKeys::shiftModifier);
             dial.setColour (juce::Slider::rotarySliderFillColourId, colour);
             dial.setColour (juce::Slider::rotarySliderOutlineColourId, background);
             dial.setColour (juce::Slider::thumbColourId, ink);
@@ -194,13 +200,26 @@ public:
         slider.setVisible (true);
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
             processor.parameters, key, slider);
-        const auto range = processor.parameters.getParameter (key)->getNormalisableRange();
-        sceneSlider.setNormalisableRange ({
+
+        const bool logarithmic = key == "cutoff" || key == "lfoRate" || key == "delayTime"
+                                 || key == "attack" || key == "release";
+        const juce::NormalisableRange<double> displayRange {
             static_cast<double> (range.start), static_cast<double> (range.end),
-            [range] (double, double, double v) { return range.convertFrom0to1 (static_cast<float> (v)); },
-            [range] (double, double, double v) { return range.convertTo0to1 (static_cast<float> (v)); },
-            [range] (double, double, double v) { return range.snapToLegalValue (static_cast<float> (v)); }
-        });
+            [range, logarithmic] (double low, double high, double value)
+            {
+                return logarithmic ? low * std::pow (high / low, value)
+                                   : static_cast<double> (range.convertFrom0to1 (static_cast<float> (value)));
+            },
+            [range, logarithmic] (double low, double high, double value)
+            {
+                return logarithmic ? std::log (std::clamp (value, low, high) / low) / std::log (high / low)
+                                   : static_cast<double> (range.convertTo0to1 (static_cast<float> (value)));
+            },
+            [range] (double, double, double value) { return range.snapToLegalValue (static_cast<float> (value)); }
+        };
+        // Keep the host's normalised automation curve. Only the two visual controls change trajectory.
+        slider.setNormalisableRange (displayRange);
+        sceneSlider.setNormalisableRange (displayRange);
         sceneSlider.onValueChange = [this, &processor]
         {
             processor.setSceneParameter (currentScene, key, static_cast<float> (sceneSlider.getValue()));
@@ -247,8 +266,17 @@ public:
                                        : juce::String (value / 1000.0, 2) + " kHz";
         else if (key == "attack" || key == "release")
             formatted = juce::String (value * 1000.0, 0) + " ms";
+        else if (key == "lfoWave")
+            formatted = value <= 0.0 ? "Triangle" : (value >= 1.0 ? "Sinus" : juce::String (value * 100.0, 0) + " %");
+        else if (key == "lfoPoly")
+            formatted = value <= 0.0 ? "Global" : (value >= 1.0 ? "Par voix" : juce::String (value * 100.0, 0) + " %");
         else
-            formatted = juce::String (value * 100.0, 0) + " %";
+        {
+            const bool bipolar = key == "lfoMix" || key == "lfoShape" || key == "lfoDetune"
+                                 || key == "velocityShape" || key == "wheelCutoff";
+            const juce::String sign = bipolar && value >= 0.005 ? "+" : "";
+            formatted = sign + juce::String (value * 100.0, 0) + " %";
+        }
         return formatted;
     }
 
@@ -359,22 +387,48 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
     theme.setColour (juce::ToggleButton::tickColourId, lime);
     setLookAndFeel (&theme);
 
-    const char* ids[] { "detuneA", "widthA", "motionA", "detuneB", "widthB", "motionB",
-                        "mix", "cutoff", "resonance", "drive", "attack", "release", "output",
-                        "tuneA", "densityA", "shapeA", "tuneB", "densityB", "shapeB",
-                        "lfoRate", "lfoDepth", "delayMix", "delayTime", "delayFeedback" };
     const char* names[] { "Detune", "Largeur", "Mouvement", "Detune", "Largeur", "Mouvement",
                           "Mix A/B", "Cutoff", "Résonance", "Drive", "Attaque", "Relâchement", "Sortie",
                           "Accord", "Densité", "Saw / Pulse", "Accord", "Densité", "Saw / Pulse",
-                          "Vitesse", "Profondeur", "Dosage", "Temps", "Feedback" };
+                          "Vitesse LFO", "LFO → Filtre", "Dosage", "Temps", "Feedback",
+                          "LFO → Mix", "LFO → Onde", "LFO → Detune", "Forme LFO", "LFO par voix",
+                          "Vélocité → Onde", "Molette → Filtre" };
+    static_assert (std::size (names) == SwarmProcessor::patchParameterIds.size());
     for (size_t i = 0; i < controls.size(); ++i)
     {
         const bool inA = i < 3 || (i >= 13 && i < 16);
         const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19);
-        controls[i] = std::make_unique<Control> (p, ids[i], juce::String::fromUTF8 (names[i]),
+        controls[i] = std::make_unique<Control> (p, SwarmProcessor::patchParameterIds[i], juce::String::fromUTF8 (names[i]),
                                                  inA ? pink : (inB ? lime : lilac));
         addAndMakeVisible (*controls[i]);
     }
+
+    voiceBudget.setComponentID ("voiceBudget");
+    voiceBudget.setTitle ("Plafond de voix");
+    voiceBudget.setTooltip ("Nombre maximal de notes calculees, relachements compris");
+    voiceBudget.addItemList (SwarmProcessor::voiceBudgetChoices(), 1);
+    dspQuality.setComponentID ("dspQuality");
+    dspQuality.setTitle ("Qualite DSP");
+    dspQuality.setTooltip ("Eco : PolyBLEP / Precis : aigus en bande limitee et drive antialias");
+    dspQuality.addItemList ({juce::String::fromUTF8 ("Éco"), juce::String::fromUTF8 ("Précis")}, 1);
+    voiceCount.setColour (juce::Label::textColourId, subdued);
+    voiceCount.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
+    addAndMakeVisible (voiceCount);
+    addAndMakeVisible (voiceBudget);
+    addAndMakeVisible (dspQuality);
+    voiceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        p.parameters, "voiceBudget", voiceBudget);
+    qualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        p.parameters, "oscQuality", dspQuality);
+
+    modulationTab.setComponentID ("show-modulation");
+    effectsTab.setComponentID ("show-delay");
+    effectsTab.setButtonText (juce::String::fromUTF8 ("Délai stéréo"));
+    modulationTab.onClick = [this] { selectLowerPanel (true); };
+    effectsTab.onClick = [this] { selectLowerPanel (false); };
+    addAndMakeVisible (modulationTab);
+    addAndMakeVisible (effectsTab);
+    selectLowerPanel (true);
 
     pad = std::make_unique<MorphPad> (p);
     addAndMakeVisible (*pad);
@@ -436,22 +490,33 @@ SwarmEditor::~SwarmEditor()
     setLookAndFeel (nullptr);
 }
 
+void SwarmEditor::selectLowerPanel (bool modulation)
+{
+    showingModulation = modulation;
+    modulationTab.setToggleState (modulation, juce::dontSendNotification);
+    effectsTab.setToggleState (! modulation, juce::dontSendNotification);
+    for (size_t i = 19; i < controls.size(); ++i)
+        controls[i]->setVisible (modulation == (i < 21 || i >= 24));
+    if (pad != nullptr)
+        timerCallback();
+    repaint (master);
+}
+
 void SwarmEditor::timerCallback()
 {
     viewingMorph = processor.parameters.getRawParameterValue ("morphOn")->load() >= 0.5f;
     const auto previous = displayedPatch;
     displayedPatch = processor.getEffectivePatch();
-    const auto valuesFor = [] (const anks::Patch& p)
-    {
-        return std::array<float, 24> {p.detuneA, p.widthA, p.motionA, p.detuneB, p.widthB, p.motionB,
-                                     p.mix, p.cutoff, p.resonance, p.drive, p.attack, p.release, p.output,
-                                     p.tuneA, p.densityA, p.shapeA, p.tuneB, p.densityB, p.shapeB,
-                                     p.lfoRate, p.lfoDepth, p.delayMix, p.delayTime, p.delayFeedback};
-    };
-    const auto values = valuesFor (displayedPatch);
-    const auto edits = viewingMorph ? valuesFor (processor.getScene (editedScene)) : values;
+    const auto edited = viewingMorph ? processor.getScene (editedScene) : displayedPatch;
     for (size_t i = 0; i < controls.size(); ++i)
-        controls[i]->update (viewingMorph, editedScene, edits[i], values[i]);
+    {
+        const auto field = anks::patchFields[i];
+        if (controls[i]->isVisible())
+            controls[i]->update (viewingMorph, editedScene, edited.*field, displayedPatch.*field);
+    }
+
+    voiceCount.setText ("Voix " + juce::String (processor.getActiveVoiceCount()) + " / "
+                        + juce::String (processor.getVoiceBudget()), juce::dontSendNotification);
 
     for (size_t i = 0; i < recallButtons.size(); ++i)
     {
@@ -492,15 +557,16 @@ void SwarmEditor::timerCallback()
     if (cutoff != displayedCutoff)
     {
         displayedCutoff = cutoff;
-        repaint (cutoffReadout);
+        if (showingModulation)
+            repaint (cutoffReadout);
     }
 }
 
 void SwarmEditor::paint (juce::Graphics& g)
 {
     g.fillAll (background);
-    text (g, "SWARM / 01", header.withWidth (260), 35.0f, ink, true);
-    text (g, "ANKS LABS", header.withTrimmedLeft (260).withWidth (120), 13.0f, subdued, true);
+    text (g, "SWARM / 01", header.withWidth (213).withHeight (37), 31.0f, ink, true);
+    text (g, "ANKS LABS", header.withWidth (200).withTrimmedTop (37).withHeight (16), 10.0f, subdued, true);
 
     tile (g, meterBox, panel);
     tile (g, meterBox.withWidth (meterPixels), lime);
@@ -515,14 +581,13 @@ void SwarmEditor::paint (juce::Graphics& g)
     text (g, "MORPHER", morphPanel.reduced (14, 10).withHeight (28), 18.0f, lilac, true);
     text (g, "MIX     /     FILTRE     /     AMPLITUDE", master.reduced (14, 7).withHeight (24),
           14.0f, lilac, true);
-    auto effectsTitles = master.reduced (14, 0).withTrimmedTop (110).withHeight (18);
-    text (g, "LFO FILTRE", effectsTitles.removeFromLeft (effectsTitles.getWidth() * 2 / 5), 13.0f, pink, true);
-    text (g, "DELAI STEREO", effectsTitles, 13.0f, lime, true);
-
     const auto& p = displayedPatch;
-    const auto cutoffText = displayedCutoff < 1000 ? juce::String (displayedCutoff) + " Hz"
-                                                   : juce::String (displayedCutoff / 1000.0, 2) + " kHz";
-    text (g, cutoffText, cutoffReadout, 12.0f, subdued);
+    if (showingModulation)
+    {
+        const auto cutoffText = displayedCutoff < 1000 ? juce::String (displayedCutoff) + " Hz"
+                                                       : juce::String (displayedCutoff / 1000.0, 2) + " kHz";
+        text (g, "Cutoff " + cutoffText + "  /  LFO filtre global", cutoffReadout, 12.0f, subdued);
+    }
 
     auto a = bankA.reduced (16, 0).withTrimmedTop (55).withTrimmedBottom (188);
     auto b = bankB.reduced (16, 0).withTrimmedTop (55).withTrimmedBottom (188);
@@ -536,7 +601,13 @@ void SwarmEditor::resized()
 {
     auto layout = getLocalBounds().reduced (16, 12);
     header = layout.removeFromTop (57);
-    envelopePlot = header.withTrimmedLeft (365).withTrimmedRight (145).reduced (5, 8);
+    auto settings = header.withTrimmedLeft (218).withWidth (204).reduced (2, 5);
+    voiceCount.setBounds (settings.removeFromTop (16));
+    auto choices = settings.removeFromTop (25);
+    voiceBudget.setBounds (choices.removeFromLeft (68));
+    choices.removeFromLeft (8);
+    dspQuality.setBounds (choices.removeFromLeft (100));
+    envelopePlot = header.withTrimmedLeft (433).withTrimmedRight (140).reduced (5, 8);
     meterBox = header.withLeft (header.getRight() - 115).withSizeKeepingCentre (115, 10);
     if (keyboard != nullptr)
     {
@@ -549,7 +620,7 @@ void SwarmEditor::resized()
         layout.removeFromBottom (10);
     }
     master = layout.removeFromBottom (213);
-    cutoffReadout = master.reduced (14, 0).withTrimmedTop (110).withHeight (18).withTrimmedLeft (90).withWidth (88);
+
     layout.removeFromBottom (10);
 
     const int middleWidth = layout.getWidth() * 31 / 100;
@@ -575,9 +646,15 @@ void SwarmEditor::resized()
 
     auto sound = master.reduced (10, 4);
     sound.removeFromTop (23);
-    row (sound.removeFromTop (84), 6, 7);
-    sound.removeFromTop (17);
-    row (sound.removeFromLeft (sound.getWidth() * 2 / 5), 19, 2);
+    row (sound.removeFromTop (78), 6, 7);
+    auto tabs = sound.removeFromTop (25);
+    modulationTab.setBounds (tabs.removeFromLeft (124).reduced (2, 1));
+    effectsTab.setBounds (tabs.removeFromLeft (124).reduced (2, 1));
+    cutoffReadout = tabs.withTrimmedLeft (12);
+    constexpr std::array<size_t, 9> modulation {19, 20, 24, 25, 26, 27, 28, 29, 30};
+    auto slots = sound;
+    for (size_t i = 0; i < modulation.size(); ++i)
+        controls[modulation[i]]->setBounds (slots.removeFromLeft (slots.getWidth() / static_cast<int> (modulation.size() - i)));
     row (sound, 21, 3);
 
     auto m = morphPanel.reduced (13, 8);

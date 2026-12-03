@@ -1,6 +1,6 @@
 # SWARM / 01 — dossier technique / passation Codex
 
-Date : 20 novembre 2026. Version : 0.4.
+Version : 0.8.
 
 ## Intention artistique
 
@@ -8,88 +8,41 @@ Synthétiseur à empilements de dents de scie et morphing, fidèle dans l'esprit
 
 **KICK reste indépendant.** Pas d'héritage ni refactoring du moteur Behringer : les deux projets ont des vocations différentes.
 
-## Modules
+## Modules et routage v0.8
 
-```
-AudioProcessor (JUCE 8)
-  ├─ APVTS (27 paramètres automatisables)
-  ├─ 4 scènes atomiques (24 variables par scène)
-  ├─ MIDI parse (notes, pitch bend, CC64)
-  └─ SwarmEngine (pur C++17)
-       ├─ 8 Voice maximum
-       │   ├─ 7 oscillateurs PolyBLEP / A
-       │   ├─ 7 oscillateurs PolyBLEP / B
-       │   └─ 1 enveloppe attack/release
-       ├─ mix stéréo
-       ├─ filtre passe-bas TPT SVF stéréo
-       └─ saturation tanh et sortie stéréo
+- **JUCE** : entrée MIDI, APVTS, quatre scènes de 31 valeurs, budget de voix
+  et qualité par instance, sortie stéréo.
+- **Moteur C++17** : jusqu’à 16 notes. Chaque note a jusqu’à sept oscillateurs
+  dans chacune des deux banques, une enveloppe et une phase de modulation.
+- **Bus partagé** : somme stéréo des notes → filtre TPT SVF → drive → délai
+  croisé → niveau de sortie. Le LFO du filtre et la molette CC1 agissent ici.
+- **Éditeur** : les banques et le Morpher restent visibles. Modulation et délai
+  utilisent la même zone. Le plafond de notes et la qualité restent disponibles
+  en LIVE et en MORPH.
 
-AudioProcessorEditor
-  ├─ 6 knobs deux swarms
-  ├─ 7 knobs MASTER
-  ├─ 4 boutons CAP scenes
-  └─ MorphPad XY + toggle LIVE/MORPH
-```
+## Notes et scènes
 
-## MIDI / polyphonie
+Les événements MIDI sont lus à leur position dans le bloc. La pédale et le
+pitch bend sont traités par canal. Le sélecteur polyphonique borne les notes
+actives, y compris celles en relâchement. En cas de dépassement, les notes en
+relâchement et les notes sous pédale cèdent avant les notes tenues.
 
-- Jusqu'à 8 voix avec vol de voix : priorité aux voix les plus silencieuses ou en release.
-- Les changements MIDI sont appliqués à l'échantillon voulu au sein de chaque bloc.
-- Les notes commencent à amplitude nulle ; les notes relâchées suivent une décroissance exponentielle.
-- MIDI CC64 et pitch wheel ±2 demi-tons pris en compte.
-- Pas de MPE ni de voix liées aux canaux MIDI en v0.1.
+Le pad combine les scènes A–D par interpolation bilinéaire, en logarithmique
+pour le cutoff. En MORPH, une scène peut être modifiée pendant que le pad joue
+à une autre position. Les éditions publient un snapshot cohérent. Le thread
+audio garde la dernière version complète si une écriture coïncide avec sa
+lecture et réutilise le résultat quand ni les coins ni le XY n’ont bougé.
 
-## Oscillateurs
+Les 24 champs de scène précédents gardent leur ordre. Les nouveaux routages
+sont ajoutés en fin de scène. Les courbes d’automation de l’hôte gardent leur
+conversion antérieure, les potards ont une courbe d’édition séparée.
 
-- Phase nominale par oscillateur dans [0,1[, rampe saw 2*phase−1.
-- Correction PolyBLEP aux discontinuités pour limiter l'aliasing.
-- Désaccordage de −detune à +detune cents, mouvement interne triangulaire asynchrone.
-- Approximation polynomiale de 2^(cents/1200), uniquement pour petits décalages autour de la note.
-- Panoramique individuel et mouvement de gain pour chaque oscillateur.
-- Normalisation par nombre d'oscillateurs, puis atténuation globale avant saturation.
+## Rendu et validation
 
-## Morpher
+Le rendu ne fait aucune entrée-sortie ni allocation dynamique. Les tables
+spectrales et le tampon du délai sont initialisés avant le rendu. Le filtre
+met à jour ses coefficients tous les 16 échantillons lorsque nécessaire.
 
-- Quatre configurations (A, B, C, D) stockées dans le plugin.
-- Les 24 variables de synthèse sont mélangées par les poids :
-
-```
-A=(1-x)(1-y), B=x(1-y), C=(1-x)y, D=xy
-```
-
-- Cutoff : moyenne pondérée dans le domaine logarithmique.
-- X/Y sont exposés comme paramètres VST3 automatisables.
-- Le moteur applique un lissage de 12 ms à chaque paramètre pour éviter les clics.
-- Les scènes capturent les 24 commandes sonores. X/Y et l’activation du morph sont indépendants. Les 13 champs du format v0.3 gardent leurs positions.
-- En LIVE, les molettes pilotent directement le moteur. En MORPH, les scènes calculent la cible audio et l’éditeur affiche les valeurs interpolées. Un rappel A–D recharge la scène en LIVE pour l’édition. Un compteur de génération par scène permet au thread audio de rejeter une capture partielle et de réutiliser la dernière scène complète.
-
-## Real-time safety
-
-- SwarmEngine::renderSample ne fait aucune allocation de heap, aucune I/O et aucun verrou.
-- Les LFO légers sont triangulaires et asynchrones ; le filtre recalcule ses coefficients tous les 16 échantillons.
-- La majorité des accès paramètres sont effectués une seule fois par bloc.
-- JUCE et le moteur ne traitent pas les snapshots avec un verrou sur le thread audio.
-
-## Validation réalisée
-
-```
-g++ -std=c++17 -O2 -Wall -Wextra -pedantic Tests/test_dsp.cpp -o swarm_test
-./swarm_test Tests/preview.wav
-```
-
-Tests exécutés : interpolation aux coins et au centre, 4 secondes de synthèse stéréo, absence de NaN/Inf, amplitude non nulle, pic inférieur à 1.0. Test de stress supplémentaire à 8/44,1/48/96 kHz sur huit notes aiguës, drive et résonance extrêmes : aucun échantillon NaN/Inf et sortie bornée. Ces tests ne constituent pas une mesure du temps CPU.
-
-## Travail prioritaire dans Codex
-
-1. Compiler Windows (Visual Studio 2022 + JUCE 8.0.17-security) ; corriger les éventuelles incompatibilités JUCE et obtenir le `.vst3` et le `.exe`.
-2. Exécuter VST3 Validator si disponible, vérifier la création du plugin et la reprise de session DAW.
-3. Tester dans Ableton : notes, sustain, voix, pitch bend, automation X/Y, plusieurs instances simultanées.
-4. Mesurer le CPU en polyphonie maximale à 44.1 / 48 / 96 kHz, puis profiler les parties coûteuses (env std::exp, tanh, PolyBLEP, filtre).
-5. Renforcer la synchronisation de capture de scène (double-buffer snapshot ou séquence lock-free) pour éliminer les patches partiels sur un bloc.
-6. Revoir les interactions du mode LIVE/MORPH : prévoir l'édition directe de la scène courante sans désactivation du morph, si le test UX le justifie.
-7. Tester aliasing et dynamique des très hautes notes, suréchantillonnage éventuel du drive, DC removal, stratégie de voix mono et unison.
-8. Ajouter gestion presets JSON et banque d'usine, navigation et tests de non-régression.
-
-## Limites volontaires
-
-Première version sans effets temporels, sans modularité complète ni dépendance à KICK ; priorité au moteur stable, léger et autonome.
+Voir [l’étude comparative et les mesures](RECHERCHE_SUPERSAW.md) pour le
+trajet du bus et le coût relevé. La validation de cette version sous Windows
+et dans Ableton reste propre à l’environnement cible.
