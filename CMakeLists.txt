@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ANKS_Swarm_01 VERSION 0.8.0 LANGUAGES C CXX)
+project(ANKS_Swarm_01 VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,10 @@ target_sources(ANKS_Swarm_01 PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.h
     Source/PluginEditor.cpp
+    Source/MotionSequencer.h
+    Source/MotionSequencer.cpp
+    Source/SequencerEditor.h
+    Source/SequencerEditor.cpp
     Source/DSP/SwarmEngine.h
     Source/DSP/BandLimited.h
 )

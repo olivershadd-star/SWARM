@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "DSP/SwarmEngine.h"
+#include "MotionSequencer.h"
 #include <array>
 #include <atomic>
 #include <mutex>
@@ -44,6 +45,8 @@ public:
     int getActiveVoiceCount() const noexcept { return activeVoiceCount.load (std::memory_order_relaxed); }
 
     juce::AudioProcessorValueTreeState parameters;
+    MotionSequencer motion { patchParameterIds };
+    const juce::NormalisableRange<double>& getKnobRange (size_t field) const noexcept { return knobRanges[field]; }
     void captureScene (int sceneIndex);
     void recallScene (int sceneIndex);
     void setSceneParameter (int sceneIndex, const juce::String& id, float value);
@@ -59,6 +62,7 @@ private:
     anks::Patch readLivePatch() const noexcept;
     static constexpr auto patchFieldCount = anks::patchFields.size();
     std::array<const std::atomic<float>*, patchFieldCount> liveValues {};
+    MotionSequencer::KnobRanges knobRanges;
     const std::atomic<float>* morphEnabled = nullptr;
     const std::atomic<float>* morphX = nullptr;
     const std::atomic<float>* morphY = nullptr;

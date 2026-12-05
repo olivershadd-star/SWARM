@@ -94,12 +94,115 @@ bool checkControl (const char* id)
                           && relativeDifference > 0.02;
     return response && (name != "output" || rms (low) < 0.0001);
 }
+
+bool checkMotionSequencer()
+{
+    SwarmProcessor processor;
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    auto* view = findControl<juce::TextButton> (*editor, "show-sequencer");
+    auto* play = findControl<juce::TextButton> (*editor, "seq-play");
+    auto* record = findControl<juce::TextButton> (*editor, "seq-record");
+    auto* learn = findControl<juce::TextButton> (*editor, "seq-learn");
+    auto* secondTrack = findControl<juce::TextButton> (*editor, "seq-track-2");
+    auto* curve = findControl<juce::Component> (*editor, "seq-curve");
+    auto* time = findControl (*editor, "seq-time");
+    auto* level = findControl (*editor, "seq-value");
+    auto* duration = findControl (*editor, "seq-duration");
+    auto* mix = findControl (*editor, "mix");
+    if (view == nullptr || play == nullptr || record == nullptr || learn == nullptr || secondTrack == nullptr
+        || curve == nullptr || time == nullptr || level == nullptr || duration == nullptr || mix == nullptr)
+        return false;
+    view->onClick();
+    unsigned revision = 0;
+    const auto example = processor.motion.getLane (0, revision);
+    bool passed = curve->isShowing() || curve->getParentComponent()->isVisible();
+    for (int repetition = 0; repetition < 3; ++repetition)
+    {
+        const auto levelAt = [&example, repetition] (double phase)
+        {
+            return MotionSequencer::evaluate (example.curve, (repetition + phase) / 3.0);
+        };
+        passed = passed && levelAt (0.32) > 0.94f && levelAt (0.61) < 0.09f
+                 && std::abs (levelAt (0.73) - 0.34f) < 0.01f;
+    }
+
+    const auto source = juce::Desktop::getInstance().getMainMouseSource();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::Point<float> start { 41.0f, static_cast<float> (curve->getHeight()) - 36.0f };
+    const juce::Point<float> end { static_cast<float> (curve->getWidth()) - 28.0f, 20.0f };
+    const auto mouse = [&] (juce::Point<float> position, bool dragging)
+    {
+        return juce::MouseEvent (source, position, juce::ModifierKeys::leftButtonModifier,
+                                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, curve, curve, now, start, now, 1, dragging);
+    };
+    curve->mouseDown (mouse (start, false));
+    curve->mouseDrag (mouse (end, true));
+    curve->mouseUp (mouse (end, true));
+    auto drawn = processor.motion.getLane (0, revision);
+    passed = passed && MotionSequencer::evaluate (drawn.curve, 0.25) < 0.44f
+             && MotionSequencer::evaluate (drawn.curve, 0.75) > 0.64f;
+
+    time->setValue (50.0, juce::sendNotificationSync);
+    level->setValue (91.25, juce::sendNotificationSync);
+    learn->onClick();
+    {
+        const juce::Slider::ScopedDragNotification move (*mix);
+        mix->setValue (0.56, juce::sendNotificationSync);
+    }
+    drawn = processor.motion.getLane (0, revision);
+    passed = passed && std::abs (MotionSequencer::evaluate (drawn.curve, 0.5) - 0.9125f) < 0.0001f
+             && drawn.routes[2].field >= 0
+             && juce::String (SwarmProcessor::patchParameterIds[static_cast<size_t> (drawn.routes[2].field)]) == "mix";
+
+    duration->setValue (0.6, juce::sendNotificationSync);
+    const auto direct = render (processor);
+    play->onClick();
+    const auto animated = render (processor);
+    const auto difference = rms (direct, &animated) / rms (direct);
+    passed = passed && difference > 0.2 && std::abs (processor.getEffectivePatch().mix - 0.56f) < 0.0001f;
+    play->onClick();
+
+    secondTrack->onClick();
+    record->onClick();
+    {
+        const juce::Slider::ScopedDragNotification move (*mix);
+        juce::Thread::sleep (12);
+        mix->setValue (0.89, juce::sendNotificationSync);
+        juce::Thread::sleep (12);
+        mix->setValue (0.22, juce::sendNotificationSync);
+    }
+    record->onClick();
+    const auto take = processor.motion.getLane (1, revision);
+    passed = passed && take.recorded && take.playing
+             && std::abs (take.curve.front() - 0.56f) < 0.01f
+             && *std::max_element (take.curve.begin(), take.curve.end()) > 0.85f
+             && std::abs (take.curve.back() - 0.22f) < 0.01f
+             && take.routes[0].field == drawn.routes[2].field && take.routes[0].depth > 0.999f;
+
+    juce::MemoryBlock state;
+    processor.getStateInformation (state);
+    SwarmProcessor reopened;
+    reopened.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    const auto reloaded = reopened.motion.getLane (1, revision);
+    const auto recorded = render (reopened);
+    play->onClick();
+    const auto stopped = render (processor);
+    const auto recordedDifference = rms (recorded, &stopped) / rms (stopped);
+    passed = passed && reloaded.playing && reloaded.recorded
+             && std::abs (reloaded.curve.front() - take.curve.front()) < 0.00002f
+             && std::abs (reloaded.seconds - take.seconds) < 0.0001f
+             && recordedDifference > 0.2 && std::abs (reopened.getEffectivePatch().mix - 0.22f) < 0.0001f;
+    std::cout << "Motion sequencer: linked LFO relative difference " << difference
+              << ", recorded gesture difference " << recordedDifference
+              << ", first and last positions " << take.curve.front() << " / " << take.curve.back() << '\n';
+    return passed;
+}
 }
 
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI juce;
-    bool passed = true;
+    bool passed = checkMotionSequencer();
     for (const auto* id : SwarmProcessor::patchParameterIds)
     {
         passed = checkControl (id) && passed;
@@ -206,6 +309,7 @@ int main()
 
     const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), static_cast<int> (state.getSize()));
     auto oldState = juce::ValueTree::fromXml (*xml);
+    oldState.removeChild (oldState.getChildWithName ("MotionSequencer"), nullptr);
     for (const auto* id : {"delayMix", "voiceBudget", "oscQuality", "lfoShape"})
         oldState.removeChild (oldState.getChildWithProperty ("id", id), nullptr);
     for (auto sceneNode : oldState.getChildWithName ("SwarmScenes"))
@@ -217,12 +321,14 @@ int main()
     const auto oldXml = oldState.createXml();
     juce::AudioProcessor::copyXmlToBinary (*oldXml, oldBinary);
     reopened.setStateInformation (oldBinary.getData(), static_cast<int> (oldBinary.getSize()));
+    unsigned motionRevision = 0;
     passed = passed && reopened.getVoiceBudget() == 8
              && reopened.parameters.getRawParameterValue ("oscQuality")->load() < 0.5f
              && std::abs (reopened.getEffectivePatch().lfoShape) < 0.001f
              && std::abs (reopened.getScene (2).lfoShape) < 0.001f
              && reopened.getEffectivePatch().delayMix < 0.001f
-             && reopened.getScene (2).delayMix < 0.001f;
+             && reopened.getScene (2).delayMix < 0.001f
+             && ! reopened.motion.getLane (0, motionRevision).playing;
 
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     SwarmProcessor standalone;
@@ -247,7 +353,11 @@ int main()
     const auto keyboardPeak = audio.getMagnitude (0, blockSize);
     std::cout << "Standalone keyboard signal peak: " << keyboardPeak << '\n';
     standalone.prepareToPlay (sampleRate, blockSize);
-    standalone.setAuditionChord (true);
+    auto* audition = findControl<juce::TextButton> (*standaloneEditor, "audition-chord");
+    if (audition == nullptr)
+        return 1;
+    audition->setToggleState (true, juce::dontSendNotification);
+    audition->onClick();
     for (int block = 0; block < 16; ++block)
         standalone.processBlock (audio, midi);
     const auto chordPeak = audio.getMagnitude (0, blockSize);

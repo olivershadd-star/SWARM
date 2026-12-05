@@ -1,6 +1,6 @@
 # SWARM / 01 — dossier technique / passation Codex
 
-Version : 0.8.
+Version 0.9.
 
 ## Intention artistique
 
@@ -16,9 +16,9 @@ Synthétiseur à empilements de dents de scie et morphing, fidèle dans l'esprit
   dans chacune des deux banques, une enveloppe et une phase de modulation.
 - **Bus partagé** : somme stéréo des notes → filtre TPT SVF → drive → délai
   croisé → niveau de sortie. Le LFO du filtre et la molette CC1 agissent ici.
-- **Éditeur** : les banques et le Morpher restent visibles. Modulation et délai
-  utilisent la même zone. Le plafond de notes et la qualité restent disponibles
-  en LIVE et en MORPH.
+- **Éditeur**. Le Morpher et le séquenceur se partagent la zone centrale.
+  Modulation et délai se partagent la zone inférieure. Les potards de SWARM
+  et du mix restent accessibles depuis le séquenceur.
 
 ## Notes et scènes
 
@@ -36,6 +36,28 @@ lecture et réutilise le résultat quand ni les coins ni le XY n’ont bougé.
 Les 24 champs de scène précédents gardent leur ordre. Les nouveaux routages
 sont ajoutés en fin de scène. Les courbes d’automation de l’hôte gardent leur
 conversion antérieure, les potards ont une courbe d’édition séparée.
+
+## Séquenceur de modulation
+
+Chaque piste contient une courbe de 2 049 valeurs sur un cycle. Le moteur
+interpole entre les points et actualise les principales destinations
+environ toutes les millisecondes. La phase dépend du nombre d’échantillons
+traités. Le lissage DSP des paramètres amortit les changements brusques.
+
+Les trois pistes agissent après le mélange des scènes. Un LFO ajoute un
+déplacement autour de la position de base du potard, et les déplacements
+des LFO s’additionnent. Un geste remplace la position de base à profondeur
+maximale. Lorsque deux gestes commandent le même potard, celui de la piste
+au numéro le plus élevé a la priorité. Les pistes utilisent la course
+visuelle des potards, y compris les échelles logarithmiques.
+
+L’enregistrement capture les gestes de l’utilisateur avec leur temps et
+échantillonne les valeurs tenues pendant les pauses. La lecture agit
+directement sur les valeurs du moteur. L’état sérialise chaque courbe et
+les identifiants des potards liés, séparément des quatre scènes. Les
+anciennes sauvegardes chargent les trois pistes à l’arrêt. L’audio lit
+des versions cohérentes des pistes et garde sa dernière copie si un
+tracé est en cours de publication.
 
 ## Rendu et validation
 

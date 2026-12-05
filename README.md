@@ -1,4 +1,4 @@
-# ANKS LABS — SWARM / 01 (version v0.8)
+# ANKS LABS — SWARM / 01 (version v0.9)
 
 Un **synthétiseur ANKS Labs** à deux essaims de dents de scie et morphing XY. Les banques rose et verte encadrent le pad central, dans l’esprit de l’organisation de Native Instruments Super*Saw.
 
@@ -13,6 +13,7 @@ doit être vérifié sur la machine cible.
 - Detune (0–60 cents), écartement stéréo et mouvement libre par banc.
 - Mélange A/B ; filtre passe-bas résonant SVF ; drive tanh ; enveloppe attack/release.
 - MORPH XY : 4 scènes A, B, C, D ; interpolation bilinéaire ; fréquence de filtre interpolée logarithmiquement.
+- Séquenceur interne à trois pistes, avec courbes libres, gestes enregistrés, boucle et routages multipotards.
 - Commandes exposées à l'automatisation VST3 par APVTS ; sauvegarde/restauration du patch et des quatre scènes.
 - Traitement audio sans allocation mémoire dynamique, verrous ou entrées-sorties disque.
 - Interface originale noire / rose / vert acide, à taille adaptable.
@@ -72,7 +73,7 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
 ## Utilisation rapide
 
 1. **Standalone** — choisissez une sortie audio dans les options. Cliquez sur
-   le clavier ou maintenez **Jouer un accord** pendant que vous tournez une molette.
+   le clavier ou sur **Jouer un accord**. Le bouton **Couper l’accord** relâche les notes.
    **Ableton** — placez SWARM sur une piste MIDI et lancez un clip.
 2. **LIVE** — les molettes pilotent directement le signal. **A seul** et
    **B seul** amènent le mix à son extrémité correspondante pour isoler une banque.
@@ -85,6 +86,31 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
    indique la valeur jouée. Chaque modification est enregistrée dans le coin.
    Décochez MORPH pour retrouver les réglages LIVE.
 5. Enregistrez le projet Ableton pour conserver les paramètres et les scènes.
+
+## Séquenceur interne
+
+1. Ouvrez **Séquenceur** dans l’en-tête. Sur la piste 1, **Lecture** fait jouer
+   l’exemple avec trois grandes montées, trois descentes et un petit rebond
+   après chacune. La courbe agit sur le cutoff et la forme d’onde B. Jouez
+   une note ou activez l’accord du standalone pour l’entendre.
+2. Dessinez dans le graphe. **Maj** permet de déplacer le niveau plus finement.
+   Les champs **Point** et **Niveau** permettent de choisir une position
+   et de saisir sa valeur en pourcentage. **Rebond** recharge la courbe
+   d’exemple. La durée d’une boucle va de **0,125 à 32 secondes**.
+3. Cliquez sur **Lier** puis tournez un potard pour l’ajouter. Les menus
+   permettent aussi de choisir directement les destinations. Chaque piste
+   peut entraîner trois potards, avec une profondeur signée pour chacun.
+   Une profondeur négative inverse le mouvement.
+4. Sur une piste, cliquez sur **REC**, puis tournez le potard à enregistrer.
+   La prise démarre au premier geste et garde les pauses. Cliquez à nouveau
+   sur **REC** pour terminer. La prise remplace la courbe et les destinations
+   de cette piste et rejoue votre geste en boucle. Utilisez une autre piste
+   pour conserver un LFO en parallèle. À 32 secondes, l’enregistrement se
+   termine automatiquement.
+
+Le trait vertical suit la lecture et le point blanc sur chaque potard lié
+indique la position jouée. Les courbes, les durées, les liens et l’état de
+lecture sont sauvegardés avec le projet ou dans le fichier du standalone.
 
 ## Polyphonie, modulation et qualité v0.8
 
@@ -142,6 +168,8 @@ Le fichier `Tests/preview.wav` est inclus pour écouter le résultat du premier 
 Source/DSP/SwarmEngine.h      moteur audio pur C++17
 Source/PluginProcessor.*      VST3 / gestion MIDI / état / scènes
 Source/PluginEditor.*         interface graphique JUCE
+Source/MotionSequencer.*      lecture, routage et état des pistes
+Source/SequencerEditor.*      dessin et capture des gestes
 Tests/test_dsp.cpp            test DSP et rendu WAV
 Tests/stress_dsp.cpp          stress audio en deux qualités
 Tests/test_quality.cpp        spectre, voix et cutoff

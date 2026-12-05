@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <string_view>
 
 namespace
 {
@@ -147,7 +148,28 @@ SwarmProcessor::SwarmProcessor()
       parameters (*this, nullptr, "ANKSParameters", makeParameterLayout())
 {
     for (size_t i = 0; i < patchIds.size(); ++i)
-        liveValues[i] = parameters.getRawParameterValue (patchIds[i]);
+    {
+        const auto* id = patchIds[i];
+        liveValues[i] = parameters.getRawParameterValue (id);
+        const auto range = parameters.getParameter (id)->getNormalisableRange();
+        const std::string_view key (id);
+        const bool logarithmic = key == "cutoff" || key == "lfoRate" || key == "delayTime"
+                                 || key == "attack" || key == "release";
+        knobRanges[i] = juce::NormalisableRange<double> {
+            range.start, range.end,
+            [range, logarithmic] (double low, double high, double value)
+            {
+                return logarithmic ? low * std::pow (high / low, value)
+                                   : static_cast<double> (range.convertFrom0to1 (static_cast<float> (value)));
+            },
+            [range, logarithmic] (double low, double high, double value)
+            {
+                return logarithmic ? std::log (std::clamp (value, low, high) / low) / std::log (high / low)
+                                   : static_cast<double> (range.convertTo0to1 (static_cast<float> (value)));
+            },
+            [range] (double, double, double value) { return range.snapToLegalValue (static_cast<float> (value)); }
+        };
+    }
     morphEnabled = parameters.getRawParameterValue ("morphOn");
     morphX = parameters.getRawParameterValue ("morphX");
     morphY = parameters.getRawParameterValue ("morphY");
@@ -187,6 +209,7 @@ void SwarmProcessor::prepareToPlay (double sampleRate, int)
     engine.setPatch (getEffectivePatch());
     engine.setQuality (oscillatorQuality->load (std::memory_order_relaxed) >= 0.5f ? anks::Quality::precise : anks::Quality::eco);
     engine.prepare (sampleRate);
+    motion.prepare (sampleRate);
     samplesPerMeterDecaySecond = std::max (1.0, sampleRate);
     engine.setVoiceLimit (getVoiceBudget());
     activeVoiceCount.store (0, std::memory_order_relaxed);
@@ -306,7 +329,9 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     {
         target = readLivePatch();
     }
-    engine.setPatch (target);
+    const bool animated = motion.beginBlock();
+    if (! animated)
+        engine.setPatch (target);
     engine.setVoiceLimit (getVoiceBudget());
     engine.setQuality (oscillatorQuality->load (std::memory_order_relaxed) >= 0.5f ? anks::Quality::precise : anks::Quality::eco);
     if (wrapperType == wrapperType_Standalone)
@@ -337,8 +362,17 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     auto* right = buffer.getWritePointer (1);
     auto event = midi.begin();
     const auto end = midi.end();
+    anks::Patch played = target;
+    int nextMotionSample = 0;
     for (int sample = 0; sample < numSamples; ++sample)
     {
+        if (animated && sample == nextMotionSample)
+        {
+            played = target;
+            motion.apply (played, knobRanges, sample);
+            engine.setPatch (played);
+            nextMotionSample += motion.getUpdateInterval();
+        }
         while (event != end && (*event).samplePosition <= sample)
         {
             const auto metadata = *event;
@@ -363,6 +397,7 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         engine.renderSample (left[sample], right[sample]);
         peak = std::max ({peak, std::abs (left[sample]), std::abs (right[sample])});
     }
+    motion.endBlock (numSamples, played);
     const auto previousPeak = outputPeak.load (std::memory_order_relaxed);
     const auto decay = static_cast<float> (std::exp (-numSamples / (0.175 * samplesPerMeterDecaySecond)));
     outputPeak.store (std::max (peak, previousPeak * decay), std::memory_order_relaxed);
@@ -384,6 +419,7 @@ void SwarmProcessor::getStateInformation (juce::MemoryBlock& destination)
         sceneState.addChild (child, -1, nullptr);
     }
     state.addChild (sceneState, -1, nullptr);
+    state.addChild (motion.save(), -1, nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destination);
 }
 
@@ -419,6 +455,9 @@ void SwarmProcessor::setStateInformation (const void* data, int size)
         }
         // Keep only APVTS data in the parameter tree. Scene values are managed atomically.
         if (scenesNode.isValid()) restored.removeChild (scenesNode, nullptr);
+        const auto motionNode = restored.getChildWithName ("MotionSequencer");
+        motion.restore (motionNode);
+        if (motionNode.isValid()) restored.removeChild (motionNode, nullptr);
         const auto appendMissing = [&restored] (const char* id, float value)
         {
             if (restored.getChildWithProperty ("id", id).isValid())

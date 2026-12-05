@@ -1,0 +1,349 @@
+#include "MotionSequencer.h"
+
+namespace
+{
+float bounded (float value, float low, float high, float fallback) noexcept
+{
+    return std::isfinite (value) ? std::clamp (value, low, high) : fallback;
+}
+
+double wrapPhase (double phase) noexcept
+{
+    return phase - std::floor (phase);
+}
+}
+
+static_assert (MotionSequencer::fieldCount <= 32);
+
+MotionSequencer::MotionSequencer (const ParameterIds& parameterIds)
+    : ids (parameterIds), lanes (defaultLanes())
+{
+    for (size_t i = 0; i < laneCount; ++i)
+        snapshots[i].store (lanes[i], true);
+}
+
+MotionSequencer::Curve MotionSequencer::reboundCurve() noexcept
+{
+    constexpr std::array<double, 6> times { 0.0, 0.32, 0.61, 0.73, 0.87, 1.0 };
+    constexpr std::array<float, 6> levels { 0.12f, 0.96f, 0.08f, 0.34f, 0.12f, 0.12f };
+    Curve curve;
+    for (size_t i = 0; i <= intervals; ++i)
+    {
+        const auto phase = wrapPhase (3.0 * static_cast<double> (i) / intervals);
+        const auto next = std::upper_bound (times.begin(), times.end(), phase);
+        const auto j = static_cast<size_t> (next - times.begin() - 1);
+        const auto t = static_cast<float> ((phase - times[j]) / (times[j + 1] - times[j]));
+        curve[i] = anks::lerp (levels[j], levels[j + 1], t * t * (3.0f - 2.0f * t));
+    }
+    return curve;
+}
+
+float MotionSequencer::evaluate (const Curve& curve, double phase) noexcept
+{
+    const auto index = std::clamp (phase, 0.0, 1.0) * intervals;
+    const auto i = std::min (static_cast<size_t> (index), intervals - 1);
+    return anks::lerp (curve[i], curve[i + 1], static_cast<float> (index - static_cast<double> (i)));
+}
+
+int MotionSequencer::findField (const juce::String& id) const
+{
+    const auto item = std::find_if (ids.begin(), ids.end(), [&id] (const char* name) { return id == name; });
+    return item != ids.end() ? static_cast<int> (item - ids.begin()) : -1;
+}
+
+std::array<MotionSequencer::Lane, MotionSequencer::laneCount> MotionSequencer::defaultLanes() const
+{
+    std::array<Lane, laneCount> result;
+    const auto example = reboundCurve();
+    for (auto& lane : result)
+        lane.curve = example;
+    result[0].routes[0] = { findField ("cutoff"), 0.75f };
+    result[0].routes[1] = { findField ("shapeB"), -0.65f };
+    return result;
+}
+
+void MotionSequencer::Snapshot::store (const Lane& lane, bool restart) noexcept
+{
+    ++revision;
+    for (size_t i = 0; i < curve.size(); ++i)
+        curve[i].store (lane.curve[i]);
+    for (size_t i = 0; i < routeCount; ++i)
+    {
+        fields[i].store (lane.routes[i].field);
+        depths[i].store (lane.routes[i].depth);
+    }
+    seconds.store (lane.seconds);
+    recorded.store (lane.recorded);
+    playing.store (lane.playing);
+    if (restart)
+        ++reset;
+    ++revision;
+}
+
+bool MotionSequencer::Snapshot::tryLoad (Lane& destination, unsigned& lastRevision, unsigned& restart) const noexcept
+{
+    const auto before = revision.load();
+    if ((before & 1u) != 0 || before == lastRevision)
+        return false;
+    Lane candidate;
+    for (size_t i = 0; i < curve.size(); ++i)
+        candidate.curve[i] = curve[i].load();
+    for (size_t i = 0; i < routeCount; ++i)
+        candidate.routes[i] = { fields[i].load(), depths[i].load() };
+    candidate.seconds = seconds.load();
+    candidate.recorded = recorded.load();
+    candidate.playing = playing.load();
+    const auto newReset = reset.load();
+    if (before != revision.load())
+        return false;
+    restart = newReset;
+    lastRevision = before;
+    destination = candidate;
+    return true;
+}
+
+MotionSequencer::Lane MotionSequencer::getLane (size_t lane, unsigned& revision) const
+{
+    const std::lock_guard<std::mutex> guard (editMutex);
+    revision = getRevision (lane);
+    return lanes[lane];
+}
+
+unsigned MotionSequencer::getRevision (size_t lane) const noexcept
+{
+    return snapshots[lane].revision.load (std::memory_order_acquire);
+}
+
+unsigned MotionSequencer::setLane (size_t lane, Lane settings, bool restart)
+{
+    settings.seconds = bounded (settings.seconds, minimumSeconds, maximumSeconds, 3.0f);
+    for (auto& point : settings.curve)
+        point = bounded (point, 0.0f, 1.0f, 0.5f);
+    if (! settings.recorded)
+        settings.curve.back() = settings.curve.front();
+
+    FieldMask seen = 0;
+    for (auto& route : settings.routes)
+    {
+        if (! juce::isPositiveAndBelow (route.field, static_cast<int> (fieldCount))
+            || (seen & fieldBit (static_cast<size_t> (route.field))) != 0)
+        {
+            route.field = -1;
+        }
+        else
+        {
+            seen |= fieldBit (static_cast<size_t> (route.field));
+        }
+        route.depth = bounded (route.depth, -1.0f, 1.0f, 0.0f);
+    }
+
+    const std::lock_guard<std::mutex> guard (editMutex);
+    restart = restart || (settings.playing && ! lanes[lane].playing);
+    lanes[lane] = settings;
+    snapshots[lane].store (settings, restart);
+    return getRevision (lane);
+}
+
+juce::ValueTree MotionSequencer::save() const
+{
+    const std::lock_guard<std::mutex> guard (editMutex);
+    juce::ValueTree state { "MotionSequencer" };
+    for (size_t i = 0; i < laneCount; ++i)
+    {
+        const auto& lane = lanes[i];
+        juce::ValueTree child { "Lane" };
+        child.setProperty ("index", static_cast<int> (i), nullptr);
+        child.setProperty ("seconds", lane.seconds, nullptr);
+        child.setProperty ("playing", lane.playing, nullptr);
+        child.setProperty ("recorded", lane.recorded, nullptr);
+        std::array<unsigned char, 2 * (intervals + 1)> samples;
+        for (size_t j = 0; j < lane.curve.size(); ++j)
+        {
+            const auto code = static_cast<unsigned> (std::lround (lane.curve[j] * 65535.0f));
+            samples[2 * j] = static_cast<unsigned char> (code & 255u);
+            samples[2 * j + 1] = static_cast<unsigned char> (code >> 8u);
+        }
+        child.setProperty ("curve", juce::Base64::toBase64 (samples.data(), samples.size()), nullptr);
+        for (const auto& route : lane.routes)
+        {
+            juce::ValueTree destination { "Route" };
+            if (route.field >= 0)
+                destination.setProperty ("target", ids[static_cast<size_t> (route.field)], nullptr);
+            destination.setProperty ("depth", route.depth, nullptr);
+            child.addChild (destination, -1, nullptr);
+        }
+        state.addChild (child, -1, nullptr);
+    }
+    return state;
+}
+
+void MotionSequencer::restore (const juce::ValueTree& state)
+{
+    auto restored = defaultLanes();
+    for (const auto child : state)
+    {
+        const int index = static_cast<int> (child.getProperty ("index", -1));
+        if (! child.hasType ("Lane") || ! juce::isPositiveAndBelow (index, static_cast<int> (laneCount)))
+            continue;
+        const auto encoded = child["curve"].toString();
+        juce::MemoryOutputStream data;
+        constexpr auto bytes = 2 * (intervals + 1);
+        if (encoded.length() > static_cast<int> (4 * ((bytes + 2) / 3))
+            || ! juce::Base64::convertFromBase64 (data, encoded)
+            || data.getDataSize() != bytes)
+            continue;
+
+        auto& lane = restored[static_cast<size_t> (index)];
+        lane.seconds = static_cast<float> (child.getProperty ("seconds", 3.0f));
+        lane.playing = static_cast<bool> (child["playing"]);
+        lane.recorded = static_cast<bool> (child["recorded"]);
+        const auto* samples = static_cast<const unsigned char*> (data.getData());
+        for (size_t j = 0; j < lane.curve.size(); ++j)
+            lane.curve[j] = static_cast<float> (samples[2 * j] + 256 * samples[2 * j + 1]) / 65535.0f;
+        lane.routes = {};
+        for (size_t j = 0; j < routeCount && j < static_cast<size_t> (child.getNumChildren()); ++j)
+        {
+            const auto route = child.getChild (static_cast<int> (j));
+            lane.routes[j] = { findField (route["target"].toString()),
+                               static_cast<float> (route.getProperty ("depth", 0.5f)) };
+        }
+    }
+
+    for (size_t i = 0; i < laneCount; ++i)
+        setLane (i, restored[i], true);
+}
+
+void MotionSequencer::prepare (double newSampleRate) noexcept
+{
+    playbackSampleRate = std::max (newSampleRate, 1.0);
+    updateInterval = std::max (1, juce::roundToInt (playbackSampleRate * 0.001));
+    destinations = blockDestinations = 0;
+    for (size_t i = 0; i < laneCount; ++i)
+    {
+        playback[i].revision = 0;
+        playback[i].settings.playing = false;
+        playback[i].phase = 0.0;
+        phases[i].store (0.0f, std::memory_order_relaxed);
+    }
+    playedFields.store (0, std::memory_order_release);
+}
+
+bool MotionSequencer::beginBlock() noexcept
+{
+    bool changed = false;
+    for (size_t i = 0; i < laneCount; ++i)
+    {
+        auto& lane = playback[i];
+        const auto previousReset = lane.reset;
+        if (snapshots[i].tryLoad (lane.settings, lane.revision, lane.reset))
+        {
+            lane.phaseStep = 1.0 / (lane.settings.seconds * playbackSampleRate);
+            if (lane.reset != previousReset || ! lane.settings.playing)
+            {
+                lane.phase = 0.0;
+                phases[i].store (0.0f, std::memory_order_relaxed);
+            }
+            changed = true;
+        }
+    }
+    if (changed)
+    {
+        destinations = 0;
+        for (const auto& lane : playback)
+            if (lane.settings.playing)
+                for (const auto& route : lane.settings.routes)
+                    if (route.field >= 0 && route.depth != 0.0f)
+                        destinations |= fieldBit (static_cast<size_t> (route.field));
+    }
+    blockDestinations = destinations;
+    monitoredField = monitorField.load (std::memory_order_acquire);
+    if (monitoredField >= 0)
+    {
+        monitoredPosition = monitorPosition.load (std::memory_order_relaxed);
+        blockDestinations |= fieldBit (static_cast<size_t> (monitoredField));
+    }
+    return blockDestinations != 0;
+}
+
+void MotionSequencer::apply (anks::Patch& patch, const KnobRanges& ranges, int sample) const noexcept
+{
+    std::array<float, fieldCount> offsets {}, strengths {}, gestures {};
+    for (const auto& lane : playback)
+    {
+        if (! lane.settings.playing)
+            continue;
+        const auto phase = wrapPhase (lane.phase + sample * lane.phaseStep);
+        const auto value = evaluate (lane.settings.curve, phase);
+        for (const auto& route : lane.settings.routes)
+        {
+            if (route.field < 0 || route.depth == 0.0f)
+                continue;
+            const auto field = static_cast<size_t> (route.field);
+            if (lane.settings.recorded)
+            {
+                strengths[field] = std::abs (route.depth);
+                gestures[field] = route.depth > 0.0f ? value : 1.0f - value;
+            }
+            else
+            {
+                offsets[field] += (value - 0.5f) * route.depth;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < fieldCount; ++i)
+    {
+        if ((blockDestinations & fieldBit (i)) == 0)
+            continue;
+        auto& value = patch.*anks::patchFields[i];
+        if (static_cast<int> (i) == monitoredField)
+        {
+            value = static_cast<float> (ranges[i].convertFrom0to1 (monitoredPosition));
+        }
+        else
+        {
+            const auto base = static_cast<float> (ranges[i].convertTo0to1 (value));
+            const auto position = anks::lerp (base, gestures[i], strengths[i]) + offsets[i];
+            value = static_cast<float> (ranges[i].convertFrom0to1 (std::clamp (position, 0.0f, 1.0f)));
+        }
+    }
+}
+
+void MotionSequencer::endBlock (int samples, const anks::Patch& patch) noexcept
+{
+    for (size_t i = 0; i < laneCount; ++i)
+    {
+        auto& lane = playback[i];
+        if (lane.settings.playing)
+        {
+            lane.phase = wrapPhase (lane.phase + samples * lane.phaseStep);
+            phases[i].store (static_cast<float> (lane.phase), std::memory_order_relaxed);
+        }
+    }
+    if (blockDestinations != 0)
+        for (size_t i = 0; i < fieldCount; ++i)
+            if ((blockDestinations & fieldBit (i)) != 0)
+                playedValues[i].store (patch.*anks::patchFields[i], std::memory_order_relaxed);
+    playedFields.store (blockDestinations, std::memory_order_release);
+}
+
+MotionSequencer::FieldMask MotionSequencer::readPlayback (anks::Patch& patch) const noexcept
+{
+    const auto mask = playedFields.load (std::memory_order_acquire);
+    if (mask != 0)
+        for (size_t i = 0; i < fieldCount; ++i)
+            if ((mask & fieldBit (i)) != 0)
+                patch.*anks::patchFields[i] = playedValues[i].load (std::memory_order_relaxed);
+    return mask;
+}
+
+float MotionSequencer::getPhase (size_t lane) const noexcept
+{
+    return phases[lane].load (std::memory_order_relaxed);
+}
+
+void MotionSequencer::monitorKnob (int field, float position) noexcept
+{
+    monitorPosition.store (position, std::memory_order_relaxed);
+    monitorField.store (field, std::memory_order_release);
+}

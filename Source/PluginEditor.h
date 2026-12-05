@@ -2,6 +2,8 @@
 
 #include "PluginProcessor.h"
 
+class SequencerEditor;
+
 class SwarmEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -22,6 +24,7 @@ private:
     Theme theme;
     std::array<std::unique_ptr<Control>, anks::patchFields.size()> controls;
     std::unique_ptr<MorphPad> pad;
+    std::unique_ptr<SequencerEditor> sequencer;
     std::array<juce::TextButton, 4> recallButtons, saveButtons;
     juce::TextButton hearA { "A seul" }, hearB { "B seul" };
     juce::ToggleButton morph { "MORPH" };
@@ -32,8 +35,11 @@ private:
     juce::ComboBox voiceBudget, dspQuality;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> voiceAttachment, qualityAttachment;
     juce::TextButton modulationTab { "Modulation" }, effectsTab { "Delay" };
+    juce::TextButton morpherView { "Morpher" }, sequencerView;
     bool showingModulation = true;
+    bool showingSequencer = false;
     void selectLowerPanel (bool modulation);
+    void showSequencer (bool);
     juce::Rectangle<int> header, bankA, bankB, morphPanel, master, keyboardRow;
     bool viewingMorph = false;
     int editedScene = 0;

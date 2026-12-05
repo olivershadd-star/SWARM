@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "SequencerEditor.h"
 
 namespace
 {
@@ -170,8 +171,8 @@ void SwarmEditor::Theme::drawRotarySlider (juce::Graphics& g, int x, int y, int 
 class SwarmEditor::Control final : public juce::Component
 {
 public:
-    Control (SwarmProcessor& processor, const char* id, const juce::String& name, juce::Colour colour)
-        : key (id)
+    Control (SwarmProcessor& processor, size_t field, const juce::String& name, juce::Colour colour)
+        : key (SwarmProcessor::patchParameterIds[field])
     {
         label.setText (name, juce::dontSendNotification);
         label.setJustificationType (juce::Justification::centred);
@@ -179,9 +180,8 @@ public:
         addAndMakeVisible (label);
 
         const auto& parameter = *processor.parameters.getParameter (key);
-        const auto range = parameter.getNormalisableRange();
         const auto defaultValue = parameter.convertFrom0to1 (parameter.getDefaultValue());
-        const auto configure = [this, &name, colour, defaultValue] (juce::Slider& dial, const juce::String& componentId)
+        const auto configure = [this, &name, colour, defaultValue, field] (juce::Slider& dial, const juce::String& componentId)
         {
             dial.setComponentID (componentId);
             dial.setTitle (name);
@@ -193,6 +193,15 @@ public:
             dial.setColour (juce::Slider::rotarySliderFillColourId, colour);
             dial.setColour (juce::Slider::rotarySliderOutlineColourId, background);
             dial.setColour (juce::Slider::thumbColourId, ink);
+            dial.onDragStart = [this, &dial, field]
+            {
+                dragged = &dial;
+                if (auto* editor = findParentComponentOfClass<SwarmEditor>())
+                    if (editor->showingSequencer)
+                        editor->sequencer->startKnobGesture (
+                            field, static_cast<float> (dial.valueToProportionOfLength (dial.getValue())));
+            };
+            dial.onDragEnd = [this] { dragged = nullptr; };
             addChildComponent (dial);
         };
         configure (slider, key);
@@ -201,28 +210,24 @@ public:
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
             processor.parameters, key, slider);
 
-        const bool logarithmic = key == "cutoff" || key == "lfoRate" || key == "delayTime"
-                                 || key == "attack" || key == "release";
-        const juce::NormalisableRange<double> displayRange {
-            static_cast<double> (range.start), static_cast<double> (range.end),
-            [range, logarithmic] (double low, double high, double value)
-            {
-                return logarithmic ? low * std::pow (high / low, value)
-                                   : static_cast<double> (range.convertFrom0to1 (static_cast<float> (value)));
-            },
-            [range, logarithmic] (double low, double high, double value)
-            {
-                return logarithmic ? std::log (std::clamp (value, low, high) / low) / std::log (high / low)
-                                   : static_cast<double> (range.convertTo0to1 (static_cast<float> (value)));
-            },
-            [range] (double, double, double value) { return range.snapToLegalValue (static_cast<float> (value)); }
-        };
-        // Keep the host's normalised automation curve. Only the two visual controls change trajectory.
+        // The sequencer uses the same range as the visual controls.
+        const auto& displayRange = processor.getKnobRange (field);
         slider.setNormalisableRange (displayRange);
         sceneSlider.setNormalisableRange (displayRange);
-        sceneSlider.onValueChange = [this, &processor]
+        const auto record = [this, field] (juce::Slider& dial)
+        {
+            if (dragged != &dial)
+                return;
+            if (auto* editor = findParentComponentOfClass<SwarmEditor>())
+                if (editor->showingSequencer)
+                    editor->sequencer->moveKnob (
+                        field, static_cast<float> (dial.valueToProportionOfLength (dial.getValue())));
+        };
+        slider.onValueChange = [this, record] { record (slider); };
+        sceneSlider.onValueChange = [this, &processor, record]
         {
             processor.setSceneParameter (currentScene, key, static_cast<float> (sceneSlider.getValue()));
+            record (sceneSlider);
             if (auto* editor = findParentComponentOfClass<SwarmEditor>())
                 editor->timerCallback();
         };
@@ -232,20 +237,29 @@ public:
         readout.setInterceptsMouseClicks (false, false);
     }
 
-    void update (bool sceneMode, int scene, float edited, float effective)
+    void update (bool sceneMode, int scene, float edited, float effective, bool animated)
     {
         slider.setVisible (! sceneMode);
         sceneSlider.setVisible (sceneMode);
         currentScene = scene;
         if (sceneMode)
-        {
             sceneSlider.setValue (edited, juce::dontSendNotification);
-            const auto marker = sceneSlider.valueToProportionOfLength (effective);
-            if (sceneSlider.getProperties().set ("playedPosition", marker))
-                sceneSlider.repaint();
-            sceneSlider.setTooltip ("Coin : " + format (edited) + "  /  XY : " + format (effective));
+        auto& dial = sceneMode ? sceneSlider : slider;
+        if (sceneMode || animated)
+        {
+            const auto marker = dial.valueToProportionOfLength (effective);
+            if (dial.getProperties().set ("playedPosition", marker))
+                dial.repaint();
+            dial.setTooltip ((sceneMode ? "Coin " : "Base ") + format (dial.getValue())
+                             + "  /  Jeu " + format (effective));
         }
-        readout.setText (format (sceneMode ? edited : slider.getValue()), juce::dontSendNotification);
+        else if (dial.getProperties().remove ("playedPosition"))
+        {
+            dial.setTooltip ({});
+            dial.repaint();
+        }
+        readout.setText (format (animated && ! sceneMode && dragged == nullptr ? effective : dial.getValue()),
+                         juce::dontSendNotification);
     }
 
     juce::String format (double value) const
@@ -293,6 +307,7 @@ private:
     juce::String key;
     juce::Label label, readout;
     juce::Slider slider, sceneSlider;
+    juce::Slider* dragged = nullptr;
     int currentScene = 0;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
@@ -398,7 +413,7 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
     {
         const bool inA = i < 3 || (i >= 13 && i < 16);
         const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19);
-        controls[i] = std::make_unique<Control> (p, SwarmProcessor::patchParameterIds[i], juce::String::fromUTF8 (names[i]),
+        controls[i] = std::make_unique<Control> (p, i, juce::String::fromUTF8 (names[i]),
                                                  inA ? pink : (inB ? lime : lilac));
         addAndMakeVisible (*controls[i]);
     }
@@ -432,6 +447,16 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
 
     pad = std::make_unique<MorphPad> (p);
     addAndMakeVisible (*pad);
+    sequencer = std::make_unique<SequencerEditor> (p, names);
+    addChildComponent (*sequencer);
+    morpherView.setComponentID ("show-morpher");
+    morpherView.setToggleState (true, juce::dontSendNotification);
+    morpherView.onClick = [this] { showSequencer (false); };
+    sequencerView.setButtonText (juce::String::fromUTF8 ("Séquenceur"));
+    sequencerView.setComponentID ("show-sequencer");
+    sequencerView.onClick = [this] { showSequencer (true); };
+    addAndMakeVisible (morpherView);
+    addAndMakeVisible (sequencerView);
     for (size_t i = 0; i < recallButtons.size(); ++i)
     {
         const juce::String letter = juce::String::charToString (static_cast<juce::juce_wchar> ('A' + i));
@@ -471,7 +496,13 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
         keyboard->setAvailableRange (48, 83);
         keyboard->setLowestVisibleKey (48);
         addAndMakeVisible (*keyboard);
-        audition.onStateChange = [this] { processor.setAuditionChord (audition.isDown()); };
+        audition.setComponentID ("audition-chord");
+        audition.setClickingTogglesState (true);
+        audition.onClick = [this]
+        {
+            processor.setAuditionChord (audition.getToggleState());
+            audition.setButtonText (audition.getToggleState() ? "Couper l'accord" : "Jouer un accord");
+        };
         addAndMakeVisible (audition);
     }
 
@@ -502,17 +533,36 @@ void SwarmEditor::selectLowerPanel (bool modulation)
     repaint (master);
 }
 
+void SwarmEditor::showSequencer (bool show)
+{
+    showingSequencer = show;
+    sequencer->setVisible (show);
+    pad->setVisible (! show);
+    morph.setVisible (! show);
+    modeLabel.setVisible (! show);
+    for (auto& button : recallButtons) button.setVisible (! show);
+    for (auto& button : saveButtons) button.setVisible (! show);
+    morpherView.setToggleState (! show, juce::dontSendNotification);
+    sequencerView.setToggleState (show, juce::dontSendNotification);
+    resized();
+    timerCallback();
+    repaint();
+}
+
 void SwarmEditor::timerCallback()
 {
     viewingMorph = processor.parameters.getRawParameterValue ("morphOn")->load() >= 0.5f;
     const auto previous = displayedPatch;
-    displayedPatch = processor.getEffectivePatch();
-    const auto edited = viewingMorph ? processor.getScene (editedScene) : displayedPatch;
+    const auto base = processor.getEffectivePatch();
+    displayedPatch = base;
+    const auto moving = processor.motion.readPlayback (displayedPatch);
+    const auto edited = viewingMorph ? processor.getScene (editedScene) : base;
     for (size_t i = 0; i < controls.size(); ++i)
     {
         const auto field = anks::patchFields[i];
         if (controls[i]->isVisible())
-            controls[i]->update (viewingMorph, editedScene, edited.*field, displayedPatch.*field);
+            controls[i]->update (viewingMorph, editedScene, edited.*field, displayedPatch.*field,
+                                 (moving & MotionSequencer::fieldBit (i)) != 0);
     }
 
     voiceCount.setText ("Voix " + juce::String (processor.getActiveVoiceCount()) + " / "
@@ -534,7 +584,10 @@ void SwarmEditor::timerCallback()
     const auto corner = juce::String::charToString (static_cast<juce::juce_wchar> ('A' + editedScene));
     modeLabel.setText (viewingMorph ? "Coin " + corner + "  /  point blanc = XY" : "LIVE / commandes directes",
                        juce::dontSendNotification);
-    pad->refresh();
+    if (showingSequencer)
+        sequencer->refresh();
+    else
+        pad->refresh();
     const auto& p = displayedPatch;
     if (std::array<float, 6> {p.detuneA, p.widthA, p.motionA, p.densityA, p.tuneA, p.shapeA}
         != std::array<float, 6> {previous.detuneA, previous.widthA, previous.motionA,
@@ -578,7 +631,8 @@ void SwarmEditor::paint (juce::Graphics& g)
     tile (g, master, panel);
     text (g, "SWARM A", bankA.reduced (16, 12).withHeight (32), 23.0f, pink, true);
     text (g, "SWARM B", bankB.reduced (16, 12).withHeight (32), 23.0f, lime, true);
-    text (g, "MORPHER", morphPanel.reduced (14, 10).withHeight (28), 18.0f, lilac, true);
+    if (! showingSequencer)
+        text (g, "MORPHER", morphPanel.reduced (14, 10).withHeight (28), 18.0f, lilac, true);
     text (g, "MIX     /     FILTRE     /     AMPLITUDE", master.reduced (14, 7).withHeight (24),
           14.0f, lilac, true);
     const auto& p = displayedPatch;
@@ -607,7 +661,10 @@ void SwarmEditor::resized()
     voiceBudget.setBounds (choices.removeFromLeft (68));
     choices.removeFromLeft (8);
     dspQuality.setBounds (choices.removeFromLeft (100));
-    envelopePlot = header.withTrimmedLeft (433).withTrimmedRight (140).reduced (5, 8);
+    auto views = header.withTrimmedLeft (414).withWidth (181).withSizeKeepingCentre (181, 26);
+    morpherView.setBounds (views.removeFromLeft (79).reduced (2, 1));
+    sequencerView.setBounds (views.reduced (2, 1));
+    envelopePlot = header.withTrimmedLeft (605).withTrimmedRight (140).reduced (5, 8);
     meterBox = header.withLeft (header.getRight() - 115).withSizeKeepingCentre (115, 10);
     if (keyboard != nullptr)
     {
@@ -623,7 +680,7 @@ void SwarmEditor::resized()
 
     layout.removeFromBottom (10);
 
-    const int middleWidth = layout.getWidth() * 31 / 100;
+    const int middleWidth = layout.getWidth() * (showingSequencer ? 54 : 31) / 100;
     bankA = layout.removeFromLeft ((layout.getWidth() - middleWidth - 20) / 2);
     layout.removeFromLeft (10);
     morphPanel = layout.removeFromLeft (middleWidth);
@@ -669,4 +726,5 @@ void SwarmEditor::resized()
         saveButtons[i].setBounds (saves.removeFromLeft (saves.getWidth() / remaining).reduced (2, 2));
     }
     pad->setBounds (m.reduced (2, 5));
+    sequencer->setBounds (morphPanel);
 }
