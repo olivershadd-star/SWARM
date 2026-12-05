@@ -39,7 +39,10 @@ bool testAliasing()
     bool passed = true;
     for (const int bin : {151, 233, 377, 571})
     {
-        for (const float shape : {0.0f, 0.65f, 1.0f})
+        constexpr std::array<std::array<float, 2>, 5> waves {{
+            {0.0f, 0.5f}, {0.65f, 0.5f}, {1.0f, 0.5f}, {0.65f, 0.15f}, {1.0f, 0.84f}
+        }};
+        for (const auto& [shape, duty] : waves)
         {
             const float delta = static_cast<float> (bin) / frames;
             Cycle eco {}, precise {};
@@ -48,12 +51,12 @@ bool testAliasing()
                 float phase = static_cast<float> ((bin * n) % frames) / frames + 0.023471f;
                 if (phase >= 1.0f)
                     phase -= 1.0f;
-                eco[static_cast<size_t> (n)] = anks::sawPulse (phase, delta, shape, 0.0f, tables);
-                precise[static_cast<size_t> (n)] = anks::sawPulse (phase, delta, shape, 1.0f, tables);
+                eco[static_cast<size_t> (n)] = anks::sawPulse (phase, delta, shape, 0.0f, tables, duty);
+                precise[static_cast<size_t> (n)] = anks::sawPulse (phase, delta, shape, 1.0f, tables, duty);
             }
             const auto before = decibels (nonHarmonicRatio (eco, bin));
             const auto after = decibels (nonHarmonicRatio (precise, bin));
-            std::cout << "Saw/Pulse " << bin * 48000 / frames << " Hz, shape " << shape
+            std::cout << "Saw/Pulse " << bin * 48000 / frames << " Hz, shape " << shape << ", duty " << duty
                       << ": " << before << " -> " << after << " dB\n";
             passed = passed && after < before - 25.0;
         }

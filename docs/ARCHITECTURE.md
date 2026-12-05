@@ -1,6 +1,6 @@
 # SWARM / 01 — dossier technique / passation Codex
 
-Version 0.9.
+Version 0.9.1.
 
 ## Intention artistique
 
@@ -10,7 +10,7 @@ Synthétiseur à empilements de dents de scie et morphing, fidèle dans l'esprit
 
 ## Modules et routage v0.8
 
-- **JUCE** : entrée MIDI, APVTS, quatre scènes de 31 valeurs, budget de voix
+- **JUCE** : entrée MIDI, APVTS, quatre scènes de 35 valeurs, budget de voix
   et qualité par instance, sortie stéréo.
 - **Moteur C++17** : jusqu’à 16 notes. Chaque note a jusqu’à sept oscillateurs
   dans chacune des deux banques, une enveloppe et une phase de modulation.
@@ -28,14 +28,21 @@ actives, y compris celles en relâchement. En cas de dépassement, les notes en
 relâchement et les notes sous pédale cèdent avant les notes tenues.
 
 Le pad combine les scènes A–D par interpolation bilinéaire, en logarithmique
-pour le cutoff. En MORPH, une scène peut être modifiée pendant que le pad joue
-à une autre position. Les éditions publient un snapshot cohérent. Le thread
+pour le cutoff. En jeu, chaque retouche déplace la valeur interpolée vers
+une extrémité de la course du potard, en proportion de la marge disponible.
+Les retouches sont sauvegardées séparément des scènes. L’édition d’un coin
+s’ouvre avec **Éditer un coin**. Le thread
 audio garde la dernière version complète si une écriture coïncide avec sa
 lecture et réutilise le résultat quand ni les coins ni le XY n’ont bougé.
 
 Les 24 champs de scène précédents gardent leur ordre. Les nouveaux routages
 sont ajoutés en fin de scène. Les courbes d’automation de l’hôte gardent leur
 conversion antérieure, les potards ont une courbe d’édition séparée.
+
+Chaque banque règle la part de son oscillateur central par rapport aux
+oscillateurs désaccordés. Leur somme de poids normalise le niveau. Pour
+la forme Pulse, le moteur soustrait deux scies limitées en bande, avec
+un décalage qui fixe la largeur d’impulsion et une moyenne nulle.
 
 ## Séquenceur de modulation
 

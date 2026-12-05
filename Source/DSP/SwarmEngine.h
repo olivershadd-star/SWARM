@@ -54,18 +54,23 @@ struct Patch
     float lfoPoly = 0.0f;
     float velocityShape = 0.0f;
     float wheelCutoff = 0.0f;
+    float centerA = 0.5f, pulseA = 0.5f;
+    float centerB = 0.5f, pulseB = 0.5f;
 };
 
-// Keep the first 24 entries in this order for existing scene files.
-inline constexpr std::array<float Patch::*, 31> patchFields {
+// Append fields to preserve the indexes in existing scenes.
+inline constexpr std::array<float Patch::*, 35> patchFields {
     &Patch::detuneA, &Patch::widthA, &Patch::motionA,
     &Patch::detuneB, &Patch::widthB, &Patch::motionB,
     &Patch::mix, &Patch::cutoff, &Patch::resonance, &Patch::drive, &Patch::attack, &Patch::release, &Patch::output,
     &Patch::tuneA, &Patch::densityA, &Patch::shapeA, &Patch::tuneB, &Patch::densityB, &Patch::shapeB,
     &Patch::lfoRate, &Patch::lfoDepth, &Patch::delayMix, &Patch::delayTime, &Patch::delayFeedback,
     &Patch::lfoMix, &Patch::lfoShape, &Patch::lfoDetune, &Patch::lfoWave, &Patch::lfoPoly,
-    &Patch::velocityShape, &Patch::wheelCutoff
+    &Patch::velocityShape, &Patch::wheelCutoff,
+    &Patch::centerA, &Patch::pulseA, &Patch::centerB, &Patch::pulseB
 };
+
+inline float swarmCenterGain (float center) noexcept { return 0.02f + 1.96f * center; }
 
 // Four-corner interpolation. Filter frequency is interpolated logarithmically,
 // all other parameters linearly. Snapshots are not audio buffers.
@@ -351,9 +356,9 @@ public:
             const float frequency = v.baseFrequency * pitchFactor[static_cast<size_t> (v.channel)];
             float aL = 0.0f, aR = 0.0f, bL = 0.0f, bR = 0.0f;
             renderBank (v.osc[0], frequency * pitchA, detuneA, current.widthA, current.motionA,
-                        current.densityA, clamp01 (shapeA), aL, aR, 0, mix < 1.0f);
+                        current.densityA, clamp01 (shapeA), current.centerA, current.pulseA, aL, aR, 0, mix < 1.0f);
             renderBank (v.osc[1], frequency * pitchB, detuneB, current.widthB, current.motionB,
-                        current.densityB, clamp01 (shapeB), bL, bR, 1, mix > 0.0f);
+                        current.densityB, clamp01 (shapeB), current.centerB, current.pulseB, bL, bR, 1, mix > 0.0f);
             const float gain = v.envelope * (0.28f + 0.72f * v.velocity);
             v.lastL = (aL * (1.0f - mix) + bL * mix) * gain;
             v.lastR = (aR * (1.0f - mix) + bR * mix) * gain;
@@ -496,10 +501,12 @@ private:
     }
 
     void renderBank (Oscillator (&bank)[oscillatorsPerSwarm], float rootFrequency,
-                     float detune, float width, float motion, float density, float shape,
+                     float detune, float width, float motion, float density, float shape, float center, float pulse,
                      float& left, float& right, size_t bankIndex, bool audible) noexcept
     {
-        const float normalizer = 1.0f / density;
+        const float centralGain = swarmCenterGain (center);
+        const float outerGain = 2.0f - centralGain;
+        const float normalizer = 1.0f / (centralGain + outerGain * (density - 1.0f));
         for (int i = 0; i < oscillatorsPerSwarm; ++i)
         {
             auto& o = bank[i];
@@ -515,11 +522,11 @@ private:
 
             // Keep both phases running so reopening a bank or voice pair preserves its trajectory.
             const float pair = std::abs (static_cast<float> (i - oscillatorsPerSwarm / 2));
-            const float weight = pair == 0.0f ? 1.0f : clamp01 ((density + 1.0f) * 0.5f - pair);
+            const float weight = pair == 0.0f ? centralGain : outerGain * clamp01 ((density + 1.0f) * 0.5f - pair);
             if (! audible || weight <= 0.0f)
                 continue;
 
-            const float waveform = sawPulse (phase, delta, shape, smoothedQuality, *tables);
+            const float waveform = sawPulse (phase, delta, shape, smoothedQuality, *tables, pulse);
             const float panMotion = triangle (o.motionPhase + (o.motionPhase > 0.63f ? -0.63f : 0.37f));
             const float pan = clamp01 (0.5f + (bankIndex == 1 ? -1.0f : 1.0f) * position * width * 0.45f
                                          + panMotion * motion * 0.12f);
@@ -565,6 +572,10 @@ private:
         sm (current.lfoPoly, target.lfoPoly);
         sm (current.velocityShape, target.velocityShape);
         sm (current.wheelCutoff, target.wheelCutoff);
+        sm (current.centerA, target.centerA);
+        sm (current.pulseA, target.pulseA);
+        sm (current.centerB, target.centerB);
+        sm (current.pulseB, target.pulseB);
     }
 
     void updateFilter() noexcept

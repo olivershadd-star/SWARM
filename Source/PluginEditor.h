@@ -28,6 +28,7 @@ private:
     std::array<juce::TextButton, 4> recallButtons, saveButtons;
     juce::TextButton hearA { "A seul" }, hearB { "B seul" };
     juce::ToggleButton morph { "MORPH" };
+    juce::TextButton editCorner, resetTrims { "RAZ retouches" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> morphAttachment;
     juce::TextButton audition { "Jouer un accord" };
     std::unique_ptr<juce::MidiKeyboardComponent> keyboard;
@@ -42,6 +43,7 @@ private:
     void showSequencer (bool);
     juce::Rectangle<int> header, bankA, bankB, morphPanel, master, keyboardRow;
     bool viewingMorph = false;
+    bool editingCorner = false;
     int editedScene = 0;
     anks::Patch displayedPatch;
     juce::Rectangle<int> envelopePlot, meterBox, cutoffReadout;

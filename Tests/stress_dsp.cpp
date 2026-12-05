@@ -16,6 +16,10 @@ int main()
             patch.widthA = patch.widthB = patch.motionA = patch.motionB = 1.0f;
             patch.shapeA = 1.0f;
             patch.shapeB = 0.65f;
+            patch.centerA = 1.0f;
+            patch.centerB = 0.0f;
+            patch.pulseA = 0.08f;
+            patch.pulseB = 0.92f;
             patch.cutoff = 18000.0f;
             patch.resonance = patch.drive = patch.output = 1.0f;
             patch.lfoRate = 12.0f;

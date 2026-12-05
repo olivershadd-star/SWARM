@@ -38,7 +38,8 @@ public:
         "mix", "cutoff", "resonance", "drive", "attack", "release", "output",
         "tuneA", "densityA", "shapeA", "tuneB", "densityB", "shapeB",
         "lfoRate", "lfoDepth", "delayMix", "delayTime", "delayFeedback",
-        "lfoMix", "lfoShape", "lfoDetune", "lfoWave", "lfoPoly", "velocityShape", "wheelCutoff"
+        "lfoMix", "lfoShape", "lfoDetune", "lfoWave", "lfoPoly", "velocityShape", "wheelCutoff",
+        "centerA", "pulseA", "centerB", "pulseB"
     };
     static juce::StringArray voiceBudgetChoices();
     int getVoiceBudget() const noexcept;
@@ -50,6 +51,8 @@ public:
     void captureScene (int sceneIndex);
     void recallScene (int sceneIndex);
     void setSceneParameter (int sceneIndex, const juce::String& id, float value);
+    void setMorphParameter (size_t field, float value) noexcept;
+    void clearMorphTrims() noexcept;
     anks::Patch getScene (int sceneIndex) const;
     anks::Patch getEffectivePatch() const noexcept;
     juce::MidiKeyboardState auditionKeyboard;
@@ -60,9 +63,12 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout();
     anks::Patch readLivePatch() const noexcept;
+    anks::Patch readBlendedScenes() const noexcept;
+    void applyMorphTrims (anks::Patch&) const noexcept;
     static constexpr auto patchFieldCount = anks::patchFields.size();
     std::array<const std::atomic<float>*, patchFieldCount> liveValues {};
     MotionSequencer::KnobRanges knobRanges;
+    std::array<std::atomic<float>, patchFieldCount> morphTrims {};
     const std::atomic<float>* morphEnabled = nullptr;
     const std::atomic<float>* morphX = nullptr;
     const std::atomic<float>* morphY = nullptr;

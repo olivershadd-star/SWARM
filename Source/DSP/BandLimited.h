@@ -115,12 +115,13 @@ inline float polyBlepCorrection (float phase, float delta) noexcept
 }
 
 inline float sawPulse (float phase, float delta, float shape, float qualityBlend,
-                       const BandLimitedTables& tables) noexcept
+                       const BandLimitedTables& tables, float duty = 0.5f) noexcept
 {
     if (delta >= 0.49f)
         return 0.0f;
 
-    const float shiftedPhase = phase < 0.5f ? phase + 0.5f : phase - 0.5f;
+    const float edge = 1.0f - duty;
+    const float shiftedPhase = phase < edge ? phase + duty : phase - edge;
     const auto morphWave = [phase, shiftedPhase, shape] (auto saw)
     {
         const float base = saw (phase);

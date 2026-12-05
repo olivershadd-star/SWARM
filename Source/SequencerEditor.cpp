@@ -183,8 +183,8 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     recording.reserve (4096);
     for (size_t i = 0; i < names.size(); ++i)
     {
-        const bool inA = i < 3 || (i >= 13 && i < 16);
-        const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19);
+        const bool inA = i < 3 || (i >= 13 && i < 16) || (i >= 31 && i < 33);
+        const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19) || i >= 33;
         names[i] = juce::String (inA ? "A " : (inB ? "B " : "")) + juce::String::fromUTF8 (knobNames[i]);
     }
     for (size_t i = 0; i < lanes.size(); ++i)

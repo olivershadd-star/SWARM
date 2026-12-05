@@ -13,7 +13,7 @@ double wrapPhase (double phase) noexcept
 }
 }
 
-static_assert (MotionSequencer::fieldCount <= 32);
+static_assert (MotionSequencer::fieldCount <= 64);
 
 MotionSequencer::MotionSequencer (const ParameterIds& parameterIds)
     : ids (parameterIds), lanes (defaultLanes())

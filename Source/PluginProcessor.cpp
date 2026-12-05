@@ -44,6 +44,10 @@ std::array<Patch, 4> factoryScenes()
     p[2].lfoMix = 0.30f; p[2].lfoShape = 0.22f; p[2].lfoWave = 1.0f; p[2].lfoPoly = 0.9f;
     p[3].lfoDetune = 0.53f; p[3].lfoShape = -0.46f; p[3].lfoMix = -0.32f;
     p[3].lfoPoly = 0.42f; p[3].wheelCutoff = -0.48f;
+    p[0].centerA = 0.78f; p[0].centerB = 0.82f;
+    p[1].centerA = 0.20f; p[1].centerB = 0.32f; p[1].shapeB = 0.38f; p[1].pulseB = 0.66f;
+    p[2].centerA = 0.35f; p[2].pulseA = 0.27f; p[2].pulseB = 0.58f;
+    p[3].centerB = 0.18f; p[3].pulseA = 0.18f; p[3].pulseB = 0.74f;
     return p;
 }
 }
@@ -105,10 +109,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout SwarmProcessor::makeParamete
     layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID {"morphOn", 1}, "Morph Enable", false));
     add ("tuneA", "A / Tune", -12.0f, 12.0f, 0.0f);
     add ("densityA", "A / Density", 1.0f, 7.0f, 7.0f);
-    add ("shapeA", "A / Shape", 0.0f, 1.0f, 0.0f);
+    add ("shapeA", "A / Shape", 0.0f, 1.0f, 0.20f);
     add ("tuneB", "B / Tune", -12.0f, 12.0f, 0.0f);
     add ("densityB", "B / Density", 1.0f, 7.0f, 7.0f);
-    add ("shapeB", "B / Shape", 0.0f, 1.0f, 0.0f);
+    add ("shapeB", "B / Shape", 0.0f, 1.0f, 0.40f);
     add ("lfoRate", "Filter LFO Rate", 0.05f, 12.0f, 0.4f);
     add ("lfoDepth", "Filter LFO Depth", 0.0f, 1.0f, 0.0f);
     add ("delayMix", "Delay Mix", 0.0f, 0.75f, 0.0f);
@@ -126,6 +130,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout SwarmProcessor::makeParamete
         juce::ParameterID {"voiceBudget", 1}, "Voice Budget", voiceBudgetChoices(), 3, globalSetting));
     layout.add (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID {"oscQuality", 1}, "DSP Quality", juce::StringArray {"Eco", "Precise"}, 1, globalSetting));
+    add ("centerA", "A / Center", 0.0f, 1.0f, 0.5f);
+    add ("pulseA", "A / Pulse Width", 0.08f, 0.92f, 0.5f);
+    add ("centerB", "B / Center", 0.0f, 1.0f, 0.5f);
+    add ("pulseB", "B / Pulse Width", 0.08f, 0.92f, 0.5f);
     return layout;
 }
 
@@ -147,6 +155,7 @@ SwarmProcessor::SwarmProcessor()
     : juce::AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       parameters (*this, nullptr, "ANKSParameters", makeParameterLayout())
 {
+    clearMorphTrims();
     for (size_t i = 0; i < patchIds.size(); ++i)
     {
         const auto* id = patchIds[i];
@@ -284,16 +293,61 @@ void SwarmProcessor::recallScene (int sceneIndex)
         set (patchIds[i], patch.*patchFields[i]);
 }
 
-anks::Patch SwarmProcessor::getEffectivePatch() const noexcept
+anks::Patch SwarmProcessor::readBlendedScenes() const noexcept
 {
-    const auto read = [this] (const char* id) { return parameters.getRawParameterValue (id)->load(); };
-    if (read ("morphOn") < 0.5f)
-        return readLivePatch();
-
     std::array<Patch, 4> corners = factoryScenes();
     for (size_t i = 0; i < corners.size(); ++i)
         scenes[i].tryLoad (corners[i]);
-    return anks::interpolateScenes (corners, read ("morphX"), read ("morphY"));
+    return anks::interpolateScenes (corners, morphX->load(), morphY->load());
+}
+
+void SwarmProcessor::setMorphParameter (size_t field, float value) noexcept
+{
+    if (field >= patchFields.size() || ! std::isfinite (value))
+        return;
+    const auto& range = knobRanges[field];
+    const auto base = range.convertTo0to1 (readBlendedScenes().*patchFields[field]);
+    const auto desired = range.convertTo0to1 (std::clamp (static_cast<double> (value), range.start, range.end));
+    const auto delta = desired - base;
+    const auto headroom = delta > 0.0 ? 1.0 - base : base;
+    auto trim = 0.0;
+    if (desired <= 0.0)
+        trim = -1.0;
+    else if (desired >= 1.0)
+        trim = 1.0;
+    else if (headroom > 0.0)
+        trim = std::clamp (delta / headroom, -1.0, 1.0);
+    morphTrims[field].store (static_cast<float> (trim), std::memory_order_relaxed);
+}
+
+void SwarmProcessor::clearMorphTrims() noexcept
+{
+    for (auto& trim : morphTrims)
+        trim.store (0.0f, std::memory_order_relaxed);
+}
+
+void SwarmProcessor::applyMorphTrims (Patch& patch) const noexcept
+{
+    for (size_t i = 0; i < patchFields.size(); ++i)
+    {
+        const auto trim = morphTrims[i].load (std::memory_order_relaxed);
+        if (std::abs (trim) < 0.000001f)
+            continue;
+        const auto& range = knobRanges[i];
+        auto& value = patch.*patchFields[i];
+        const auto position = range.convertTo0to1 (value);
+        const auto retouched = position + trim * (trim > 0.0f ? 1.0 - position : position);
+        value = static_cast<float> (range.convertFrom0to1 (retouched));
+    }
+}
+
+anks::Patch SwarmProcessor::getEffectivePatch() const noexcept
+{
+    if (morphEnabled->load (std::memory_order_relaxed) < 0.5f)
+        return readLivePatch();
+    auto patch = readBlendedScenes();
+    applyMorphTrims (patch);
+    return patch;
 }
 
 void SwarmProcessor::setAuditionChord (bool playing) noexcept
@@ -324,6 +378,7 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
             cachedMorph = anks::interpolateScenes (audioScenes, x, y);
         }
         target = cachedMorph;
+        applyMorphTrims (target);
     }
     else
     {
@@ -419,6 +474,14 @@ void SwarmProcessor::getStateInformation (juce::MemoryBlock& destination)
         sceneState.addChild (child, -1, nullptr);
     }
     state.addChild (sceneState, -1, nullptr);
+    juce::ValueTree trimState { "MorphTrims" };
+    for (size_t i = 0; i < patchIds.size(); ++i)
+    {
+        const auto trim = morphTrims[i].load (std::memory_order_relaxed);
+        if (std::abs (trim) >= 0.000001f)
+            trimState.setProperty (patchIds[i], trim, nullptr);
+    }
+    state.addChild (trimState, -1, nullptr);
     state.addChild (motion.save(), -1, nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destination);
 }
@@ -455,6 +518,14 @@ void SwarmProcessor::setStateInformation (const void* data, int size)
         }
         // Keep only APVTS data in the parameter tree. Scene values are managed atomically.
         if (scenesNode.isValid()) restored.removeChild (scenesNode, nullptr);
+        const auto trimNode = restored.getChildWithName ("MorphTrims");
+        for (size_t i = 0; i < patchIds.size(); ++i)
+        {
+            const auto trim = static_cast<float> (trimNode.getProperty (patchIds[i], 0.0f));
+            morphTrims[i].store (std::isfinite (trim) ? std::clamp (trim, -1.0f, 1.0f) : 0.0f,
+                                 std::memory_order_relaxed);
+        }
+        if (trimNode.isValid()) restored.removeChild (trimNode, nullptr);
         const auto motionNode = restored.getChildWithName ("MotionSequencer");
         motion.restore (motionNode);
         if (motionNode.isValid()) restored.removeChild (motionNode, nullptr);
@@ -467,12 +538,9 @@ void SwarmProcessor::setStateInformation (const void* data, int size)
             entry.setProperty ("value", value, nullptr);
             restored.addChild (entry, -1, nullptr);
         };
+        const Patch previousDefaults;
         for (size_t i = originalPatchFieldCount; i < patchIds.size(); ++i)
-        {
-            const auto* id = patchIds[i];
-            const auto* parameter = parameters.getParameter (id);
-            appendMissing (id, parameter->convertFrom0to1 (parameter->getDefaultValue()));
-        }
+            appendMissing (patchIds[i], previousDefaults.*patchFields[i]);
         // Old projects retain the original oscillator mode and eight-note limit.
         appendMissing ("voiceBudget", 3.0f);
         appendMissing ("oscQuality", 0.0f);

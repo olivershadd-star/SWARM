@@ -26,7 +26,7 @@ void tile (juce::Graphics& g, juce::Rectangle<int> box, juce::Colour fill)
 }
 
 void spectrum (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour colour,
-               float detune, float width, float motion, float density, float tune)
+               float detune, float width, float motion, float density, float tune, float center)
 {
     g.setColour (background.withAlpha (0.75f));
     g.fillRoundedRectangle (area.toFloat(), 8.0f);
@@ -36,33 +36,39 @@ void spectrum (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour colour
     const auto baseline = data.getBottom() - 10.0f;
     g.setColour (colour.withAlpha (0.22f));
     g.drawHorizontalLine (juce::roundToInt (baseline), data.getX(), data.getRight());
+    const auto middleGain = anks::swarmCenterGain (center);
+    const auto sideGain = 2.0f - middleGain;
     for (int i = -3; i <= 3; ++i)
     {
         const auto pos = static_cast<float> (i) / 3.0f;
         const auto x = mid + span * pos;
         const auto h = (data.getHeight() - 16.0f) * (0.92f - std::abs (pos) * motion * 0.31f);
-        const auto weight = i == 0 ? 1.0f : juce::jlimit (0.0f, 1.0f, (density + 1.0f) * 0.5f - static_cast<float> (std::abs (i)));
+        const auto gain = i == 0 ? middleGain : sideGain * anks::clamp01 ((density + 1.0f) * 0.5f - static_cast<float> (std::abs (i)));
+        const auto weight = gain / std::max (middleGain, sideGain);
         g.setColour (colour.withAlpha (weight * (1.0f - std::abs (pos) * width * 0.35f)));
         g.fillRoundedRectangle (x - 2.0f, baseline - h, 4.0f, h, 2.0f);
     }
 }
 
-void waveform (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour colour, float shape)
+void waveform (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour colour, float shape, float pulse)
 {
     if (area.isEmpty())
         return;
     tile (g, area, background.withAlpha (0.75f));
     const auto plot = area.reduced (12, 8).toFloat();
-    const auto point = [&plot] (float phase, float level)
+    const auto scale = 1.0f / (1.0f - shape + 2.0f * shape * std::max (pulse, 1.0f - pulse));
+    const auto point = [&plot, scale] (float phase, float level)
     {
         return juce::Point<float> (plot.getX() + phase * plot.getWidth(),
-                                   plot.getCentreY() - level * plot.getHeight() * 0.48f);
+                                   plot.getCentreY() - level * scale * plot.getHeight() * 0.48f);
     };
     juce::Path cycle;
-    cycle.startNewSubPath (point (0.0f, -1.0f));
-    cycle.lineTo (point (0.5f, -shape));
-    cycle.lineTo (point (0.5f, shape));
-    cycle.lineTo (point (1.0f, 1.0f));
+    const auto edge = 1.0f - pulse;
+    const auto slope = (1.0f - shape) * (2.0f * edge - 1.0f);
+    cycle.startNewSubPath (point (0.0f, -(1.0f - shape) - 2.0f * pulse * shape));
+    cycle.lineTo (point (edge, slope - 2.0f * pulse * shape));
+    cycle.lineTo (point (edge, slope + 2.0f * edge * shape));
+    cycle.lineTo (point (1.0f, 1.0f - shape + 2.0f * edge * shape));
     g.setColour (colour.withAlpha (0.22f));
     g.drawHorizontalLine (juce::roundToInt (plot.getCentreY()), plot.getX(), plot.getRight());
     g.setColour (colour);
@@ -224,9 +230,13 @@ public:
                         field, static_cast<float> (dial.valueToProportionOfLength (dial.getValue())));
         };
         slider.onValueChange = [this, record] { record (slider); };
-        sceneSlider.onValueChange = [this, &processor, record]
+        sceneSlider.onValueChange = [this, &processor, field, record]
         {
-            processor.setSceneParameter (currentScene, key, static_cast<float> (sceneSlider.getValue()));
+            const auto value = static_cast<float> (sceneSlider.getValue());
+            if (editingCorner)
+                processor.setSceneParameter (currentScene, key, value);
+            else
+                processor.setMorphParameter (field, value);
             record (sceneSlider);
             if (auto* editor = findParentComponentOfClass<SwarmEditor>())
                 editor->timerCallback();
@@ -237,20 +247,21 @@ public:
         readout.setInterceptsMouseClicks (false, false);
     }
 
-    void update (bool sceneMode, int scene, float edited, float effective, bool animated)
+    void update (bool morphing, bool editing, int scene, float edited, float effective, bool animated)
     {
-        slider.setVisible (! sceneMode);
-        sceneSlider.setVisible (sceneMode);
+        slider.setVisible (! morphing);
+        sceneSlider.setVisible (morphing);
+        editingCorner = editing;
         currentScene = scene;
-        if (sceneMode)
+        if (morphing && dragged != &sceneSlider)
             sceneSlider.setValue (edited, juce::dontSendNotification);
-        auto& dial = sceneMode ? sceneSlider : slider;
-        if (sceneMode || animated)
+        auto& dial = morphing ? sceneSlider : slider;
+        if (editing || animated)
         {
             const auto marker = dial.valueToProportionOfLength (effective);
             if (dial.getProperties().set ("playedPosition", marker))
                 dial.repaint();
-            dial.setTooltip ((sceneMode ? "Coin " : "Base ") + format (dial.getValue())
+            dial.setTooltip ((editing ? "Coin " : "Base ") + format (dial.getValue())
                              + "  /  Jeu " + format (effective));
         }
         else if (dial.getProperties().remove ("playedPosition"))
@@ -258,7 +269,7 @@ public:
             dial.setTooltip ({});
             dial.repaint();
         }
-        readout.setText (format (animated && ! sceneMode && dragged == nullptr ? effective : dial.getValue()),
+        readout.setText (format (animated && ! editing && dragged == nullptr ? effective : dial.getValue()),
                          juce::dontSendNotification);
     }
 
@@ -309,6 +320,7 @@ private:
     juce::Slider slider, sceneSlider;
     juce::Slider* dragged = nullptr;
     int currentScene = 0;
+    bool editingCorner = false;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 
@@ -402,17 +414,17 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
     theme.setColour (juce::ToggleButton::tickColourId, lime);
     setLookAndFeel (&theme);
 
-    const char* names[] { "Detune", "Largeur", "Mouvement", "Detune", "Largeur", "Mouvement",
+    const char* names[] { "Detune", "Largeur", "Motion", "Detune", "Largeur", "Motion",
                           "Mix A/B", "Cutoff", "Résonance", "Drive", "Attaque", "Relâchement", "Sortie",
                           "Accord", "Densité", "Saw / Pulse", "Accord", "Densité", "Saw / Pulse",
                           "Vitesse LFO", "LFO → Filtre", "Dosage", "Temps", "Feedback",
                           "LFO → Mix", "LFO → Onde", "LFO → Detune", "Forme LFO", "LFO par voix",
-                          "Vélocité → Onde", "Molette → Filtre" };
+                          "Vélocité → Onde", "Molette → Filtre", "Centre", "Pulse %", "Centre", "Pulse %" };
     static_assert (std::size (names) == SwarmProcessor::patchParameterIds.size());
     for (size_t i = 0; i < controls.size(); ++i)
     {
-        const bool inA = i < 3 || (i >= 13 && i < 16);
-        const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19);
+        const bool inA = i < 3 || (i >= 13 && i < 16) || (i >= 31 && i < 33);
+        const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19) || i >= 33;
         controls[i] = std::make_unique<Control> (p, i, juce::String::fromUTF8 (names[i]),
                                                  inA ? pink : (inB ? lime : lilac));
         addAndMakeVisible (*controls[i]);
@@ -466,7 +478,15 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
         recall.onClick = [this, i]
         {
             if (processor.parameters.getRawParameterValue ("morphOn")->load() >= 0.5f)
-                editedScene = static_cast<int> (i);
+            {
+                if (editingCorner)
+                    editedScene = static_cast<int> (i);
+                else
+                {
+                    setParameter (processor, "morphX", static_cast<float> (i % 2));
+                    setParameter (processor, "morphY", static_cast<float> (i / 2));
+                }
+            }
             else
                 processor.recallScene (static_cast<int> (i));
             timerCallback();
@@ -479,13 +499,40 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
     }
 
     addAndMakeVisible (morph);
+    editCorner.setComponentID ("edit-corner");
+    editCorner.onClick = [this]
+    {
+        editingCorner = ! editingCorner;
+        timerCallback();
+    };
+    resetTrims.setComponentID ("reset-morph-trims");
+    resetTrims.onClick = [this]
+    {
+        processor.clearMorphTrims();
+        timerCallback();
+    };
+    addChildComponent (editCorner);
+    addChildComponent (resetTrims);
     morphAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         p.parameters, "morphOn", morph);
     modeLabel.setColour (juce::Label::textColourId, subdued);
     addAndMakeVisible (modeLabel);
 
-    hearA.onClick = [this] { setParameter (processor, "mix", 0.0f); };
-    hearB.onClick = [this] { setParameter (processor, "mix", 1.0f); };
+    const auto solo = [this] (float mix)
+    {
+        if (processor.parameters.getRawParameterValue ("morphOn")->load() >= 0.5f)
+        {
+            const auto field = std::find (anks::patchFields.begin(), anks::patchFields.end(), &anks::Patch::mix);
+            processor.setMorphParameter (static_cast<size_t> (field - anks::patchFields.begin()), mix);
+            timerCallback();
+        }
+        else
+        {
+            setParameter (processor, "mix", mix);
+        }
+    };
+    hearA.onClick = [solo] { solo (0.0f); };
+    hearB.onClick = [solo] { solo (1.0f); };
     addAndMakeVisible (hearA);
     addAndMakeVisible (hearB);
 
@@ -526,7 +573,7 @@ void SwarmEditor::selectLowerPanel (bool modulation)
     showingModulation = modulation;
     modulationTab.setToggleState (modulation, juce::dontSendNotification);
     effectsTab.setToggleState (! modulation, juce::dontSendNotification);
-    for (size_t i = 19; i < controls.size(); ++i)
+    for (size_t i = 19; i < 31; ++i)
         controls[i]->setVisible (modulation == (i < 21 || i >= 24));
     if (pad != nullptr)
         timerCallback();
@@ -536,12 +583,13 @@ void SwarmEditor::selectLowerPanel (bool modulation)
 void SwarmEditor::showSequencer (bool show)
 {
     showingSequencer = show;
+    if (show)
+        editingCorner = false;
     sequencer->setVisible (show);
     pad->setVisible (! show);
     morph.setVisible (! show);
     modeLabel.setVisible (! show);
     for (auto& button : recallButtons) button.setVisible (! show);
-    for (auto& button : saveButtons) button.setVisible (! show);
     morpherView.setToggleState (! show, juce::dontSendNotification);
     sequencerView.setToggleState (show, juce::dontSendNotification);
     resized();
@@ -552,16 +600,18 @@ void SwarmEditor::showSequencer (bool show)
 void SwarmEditor::timerCallback()
 {
     viewingMorph = processor.parameters.getRawParameterValue ("morphOn")->load() >= 0.5f;
+    if (! viewingMorph)
+        editingCorner = false;
     const auto previous = displayedPatch;
     const auto base = processor.getEffectivePatch();
     displayedPatch = base;
     const auto moving = processor.motion.readPlayback (displayedPatch);
-    const auto edited = viewingMorph ? processor.getScene (editedScene) : base;
+    const auto edited = editingCorner ? processor.getScene (editedScene) : base;
     for (size_t i = 0; i < controls.size(); ++i)
     {
         const auto field = anks::patchFields[i];
         if (controls[i]->isVisible())
-            controls[i]->update (viewingMorph, editedScene, edited.*field, displayedPatch.*field,
+            controls[i]->update (viewingMorph, editingCorner, editedScene, edited.*field, displayedPatch.*field,
                                  (moving & MotionSequencer::fieldBit (i)) != 0);
     }
 
@@ -571,31 +621,35 @@ void SwarmEditor::timerCallback()
     for (size_t i = 0; i < recallButtons.size(); ++i)
     {
         auto& button = recallButtons[i];
-        button.setToggleState (viewingMorph && i == static_cast<size_t> (editedScene), juce::dontSendNotification);
-        button.setTooltip (viewingMorph ? "Modifier ce coin sans bouger le pad" : "Rappeler ce coin en LIVE");
+        button.setToggleState (editingCorner && i == static_cast<size_t> (editedScene), juce::dontSendNotification);
+        button.setTooltip (editingCorner ? "Choisir le coin a modifier"
+                                         : (viewingMorph ? "Jouer ce coin sur le pad" : "Rappeler ce coin en LIVE"));
     }
     for (auto& save : saveButtons)
-        save.setEnabled (! viewingMorph);
-    hearA.setEnabled (! viewingMorph);
-    hearB.setEnabled (! viewingMorph);
+        save.setVisible (! showingSequencer && ! viewingMorph);
+    editCorner.setVisible (viewingMorph && ! showingSequencer);
+    resetTrims.setVisible (viewingMorph && ! showingSequencer);
+    editCorner.setButtonText (juce::String::fromUTF8 (editingCorner ? "Retour au jeu" : "Éditer un coin"));
+    editCorner.setToggleState (editingCorner, juce::dontSendNotification);
     // Let JUCE deliver mouse-up to close an in-progress XY gesture.
     if (! pad->isMouseButtonDown())
         pad->setEnabled (viewingMorph);
     const auto corner = juce::String::charToString (static_cast<juce::juce_wchar> ('A' + editedScene));
-    modeLabel.setText (viewingMorph ? "Coin " + corner + "  /  point blanc = XY" : "LIVE / commandes directes",
+    modeLabel.setText (editingCorner ? "Coin " + corner + "  /  point blanc = XY"
+                                     : (viewingMorph ? "MORPH / commandes directes" : "LIVE / commandes directes"),
                        juce::dontSendNotification);
     if (showingSequencer)
         sequencer->refresh();
     else
         pad->refresh();
     const auto& p = displayedPatch;
-    if (std::array<float, 6> {p.detuneA, p.widthA, p.motionA, p.densityA, p.tuneA, p.shapeA}
-        != std::array<float, 6> {previous.detuneA, previous.widthA, previous.motionA,
-                                 previous.densityA, previous.tuneA, previous.shapeA})
+    if (std::array<float, 8> {p.detuneA, p.widthA, p.motionA, p.densityA, p.tuneA, p.shapeA, p.centerA, p.pulseA}
+        != std::array<float, 8> {previous.detuneA, previous.widthA, previous.motionA,
+                                 previous.densityA, previous.tuneA, previous.shapeA, previous.centerA, previous.pulseA})
         repaint (bankA.reduced (16, 0).withTrimmedTop (55).withTrimmedBottom (188));
-    if (std::array<float, 6> {p.detuneB, p.widthB, p.motionB, p.densityB, p.tuneB, p.shapeB}
-        != std::array<float, 6> {previous.detuneB, previous.widthB, previous.motionB,
-                                 previous.densityB, previous.tuneB, previous.shapeB})
+    if (std::array<float, 8> {p.detuneB, p.widthB, p.motionB, p.densityB, p.tuneB, p.shapeB, p.centerB, p.pulseB}
+        != std::array<float, 8> {previous.detuneB, previous.widthB, previous.motionB,
+                                 previous.densityB, previous.tuneB, previous.shapeB, previous.centerB, previous.pulseB})
         repaint (bankB.reduced (16, 0).withTrimmedTop (55).withTrimmedBottom (188));
     if (std::array<float, 2> {p.attack, p.release} != std::array<float, 2> {previous.attack, previous.release})
         repaint (envelopePlot);
@@ -645,10 +699,10 @@ void SwarmEditor::paint (juce::Graphics& g)
 
     auto a = bankA.reduced (16, 0).withTrimmedTop (55).withTrimmedBottom (188);
     auto b = bankB.reduced (16, 0).withTrimmedTop (55).withTrimmedBottom (188);
-    waveform (g, a.removeFromBottom (a.getHeight() / 3), pink, p.shapeA);
-    waveform (g, b.removeFromBottom (b.getHeight() / 3), lime, p.shapeB);
-    spectrum (g, a.withTrimmedBottom (4), pink, p.detuneA, p.widthA, p.motionA, p.densityA, p.tuneA);
-    spectrum (g, b.withTrimmedBottom (4), lime, p.detuneB, p.widthB, p.motionB, p.densityB, p.tuneB);
+    waveform (g, a.removeFromBottom (a.getHeight() / 3), pink, p.shapeA, p.pulseA);
+    waveform (g, b.removeFromBottom (b.getHeight() / 3), lime, p.shapeB, p.pulseB);
+    spectrum (g, a.withTrimmedBottom (4), pink, p.detuneA, p.widthA, p.motionA, p.densityA, p.tuneA, p.centerA);
+    spectrum (g, b.withTrimmedBottom (4), lime, p.detuneB, p.widthB, p.motionB, p.densityB, p.tuneB, p.centerB);
 }
 
 void SwarmEditor::resized()
@@ -696,10 +750,15 @@ void SwarmEditor::resized()
     };
     auto a = bankA.reduced (10, 5);
     auto b = bankB.reduced (10, 5);
-    row (a.removeFromBottom (88), 13, 3);
-    row (b.removeFromBottom (88), 16, 3);
-    row (a.removeFromBottom (88), 0, 3);
-    row (b.removeFromBottom (88), 3, 3);
+    const auto bankRow = [this, &row] (juce::Rectangle<int> area, size_t first, size_t timbre)
+    {
+        controls[timbre]->setBounds (area.removeFromRight (area.getWidth() / 4));
+        row (area, first, 3);
+    };
+    bankRow (a.removeFromBottom (88), 13, 32);
+    bankRow (b.removeFromBottom (88), 16, 34);
+    bankRow (a.removeFromBottom (88), 0, 31);
+    bankRow (b.removeFromBottom (88), 3, 33);
 
     auto sound = master.reduced (10, 4);
     sound.removeFromTop (23);
@@ -718,6 +777,9 @@ void SwarmEditor::resized()
     morph.setBounds (m.removeFromTop (31).removeFromRight (90));
     modeLabel.setBounds (m.removeFromBottom (25));
     auto saves = m.removeFromBottom (27);
+    auto edits = saves;
+    editCorner.setBounds (edits.removeFromLeft (edits.getWidth() / 2).reduced (2, 2));
+    resetTrims.setBounds (edits.reduced (2, 2));
     auto recalls = m.removeFromBottom (27);
     for (size_t i = 0; i < recallButtons.size(); ++i)
     {

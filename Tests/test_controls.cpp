@@ -245,20 +245,56 @@ int main()
     }
 
     {
+        SwarmProcessor playing;
+        setParameter (playing, "morphOn", 1.0f);
+        setParameter (playing, "morphX", 0.0f);
+        setParameter (playing, "morphY", 1.0f);
+        std::unique_ptr<juce::AudioProcessorEditor> editor (playing.createEditor());
+        auto* cutoff = findControl (*editor, "scene-cutoff");
+        auto* reset = findControl<juce::TextButton> (*editor, "reset-morph-trims");
+        if (cutoff == nullptr || reset == nullptr || ! cutoff->isVisible())
+            return 1;
+        const auto cornerA = playing.getScene (0).cutoff;
+        const auto cornerC = playing.getScene (2).cutoff;
+        const auto base = render (playing);
+        cutoff->setValue (320.0, juce::sendNotificationSync);
+        const auto changed = render (playing);
+        const auto retouchedC = playing.getEffectivePatch().cutoff;
+        setParameter (playing, "morphX", 1.0f);
+        const auto retouchedD = playing.getEffectivePatch().cutoff;
+        juce::MemoryBlock state;
+        playing.getStateInformation (state);
+        SwarmProcessor restored;
+        restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+        reset->onClick();
+        const auto difference = rms (base, &changed) / rms (base);
+        passed = passed && difference > 0.2 && std::abs (retouchedC - 320.0f) < 0.1f
+                 && retouchedD > retouchedC + 10.0f
+                 && std::abs (restored.getEffectivePatch().cutoff - retouchedD) < 0.1f
+                 && std::abs (playing.getEffectivePatch().cutoff - playing.getScene (3).cutoff) < 0.1f
+                 && std::abs (playing.getScene (0).cutoff - cornerA) < 0.1f
+                 && std::abs (playing.getScene (2).cutoff - cornerC) < 0.1f;
+        std::cout << "Direct MORPH cutoff at corner C: " << cornerC << " -> " << retouchedC
+                  << " Hz, relative signal difference " << difference << '\n';
+    }
+
+    {
         SwarmProcessor editing;
         setParameter (editing, "morphOn", 1.0f);
         setParameter (editing, "morphX", 0.25f);
         setParameter (editing, "morphY", 0.0f);
         std::unique_ptr<juce::AudioProcessorEditor> editor (editing.createEditor());
         auto* cornerB = findControl<juce::TextButton> (*editor, "corner-B");
+        auto* editCorner = findControl<juce::TextButton> (*editor, "edit-corner");
         auto* cutoff = findControl (*editor, "scene-cutoff");
-        if (cornerB == nullptr || cutoff == nullptr || ! cutoff->isVisible())
+        if (cornerB == nullptr || editCorner == nullptr || cutoff == nullptr || ! cutoff->isVisible())
             return 1;
 
         const auto liveCutoff = editing.parameters.getRawParameterValue ("cutoff")->load();
         const auto cutoffA = editing.getScene (0).cutoff;
         const auto initial = editing.getEffectivePatch().cutoff;
         const auto before = render (editing);
+        editCorner->onClick();
         cornerB->onClick();
         passed = passed && std::abs (cutoff->getValue() - editing.getScene (1).cutoff) < 0.1f
                  && std::abs (editing.getEffectivePatch().cutoff - initial) < 0.1f;

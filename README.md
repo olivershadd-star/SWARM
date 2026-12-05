@@ -1,4 +1,4 @@
-# ANKS LABS — SWARM / 01 (version v0.9)
+# ANKS LABS — SWARM / 01 (version v0.9.1)
 
 Un **synthétiseur ANKS Labs** à deux essaims de dents de scie et morphing XY. Les banques rose et verte encadrent le pad central, dans l’esprit de l’organisation de Native Instruments Super*Saw.
 
@@ -80,12 +80,14 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
    Les barres colorées représentent la distribution du désaccordage.
 3. **CAP A–D** mémorise le patch LIVE. Les boutons A–D le rappellent en LIVE
    pour le jouer, le modifier ou le sauvegarder de nouveau.
-4. **MORPH** active le pad XY. Cliquez sur A–D pour sélectionner le coin à
-   éditer pendant que le pad continue de jouer à sa position. Le trait du
-   potard et la valeur affichée correspondent au coin édité. Le point blanc
-   indique la valeur jouée. Chaque modification est enregistrée dans le coin.
-   Décochez MORPH pour retrouver les réglages LIVE.
-5. Enregistrez le projet Ableton pour conserver les paramètres et les scènes.
+4. **MORPH** active le pad XY. Les potards règlent directement le son à la
+   position jouée. Une retouche suit le pad et **RAZ retouches** la retire.
+   **A–D** amène le pad sur un coin. Pour modifier la scène d’un coin,
+   ouvrez **Éditer un coin**, puis choisissez A–D. Le point blanc indique
+   la valeur jouée pendant cette édition. **Retour au jeu** rétablit les
+   commandes directes.
+5. Enregistrez le projet Ableton pour conserver les paramètres, les scènes
+   et les retouches du Morpher.
 
 ## Séquenceur interne
 
@@ -145,6 +147,10 @@ une constante de lissage de 4 ms. Les autres réglages conservent 12 ms.
 
 - Chaque banque peut être transposée sur deux octaves, passer progressivement
   d’un oscillateur à sept, et mélanger dent de scie et impulsion.
+- **Centre** dose l’oscillateur central face aux six oscillateurs désaccordés.
+  **Pulse %** règle la largeur de l’impulsion entre 8 et 92 %. Son effet
+  augmente avec **Saw / Pulse**. Les deux réglages peuvent être liés aux
+  courbes du séquenceur et capturés dans les scènes.
 - Le délai stéréo croisé ajoute des répétitions d’un côté puis de l’autre.
 - Les quatre coins d’usine explorent une basse resserrée, une nappe à l’octave,
   une texture mobile et un son pulsé. CAP A–D mémorise aussi les nouveaux réglages.

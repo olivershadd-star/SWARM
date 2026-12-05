@@ -15,7 +15,7 @@ public:
     using Curve = std::array<float, intervals + 1>;
     using ParameterIds = std::array<const char*, fieldCount>;
     using KnobRanges = std::array<juce::NormalisableRange<double>, fieldCount>;
-    using FieldMask = std::uint32_t;
+    using FieldMask = std::uint64_t;
 
     struct Route
     {
