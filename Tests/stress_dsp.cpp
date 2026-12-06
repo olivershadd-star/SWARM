@@ -20,6 +20,11 @@ int main()
             patch.centerB = 0.0f;
             patch.pulseA = 0.08f;
             patch.pulseB = 0.92f;
+            patch.voiceFilter = 0.8f;
+            patch.filterEnv = 0.65f;
+            patch.keyTrack = 1.0f;
+            patch.filterMode = 0.7f;
+            patch.sustain = 0.38f;
             patch.cutoff = 18000.0f;
             patch.resonance = patch.drive = patch.output = 1.0f;
             patch.lfoRate = 12.0f;

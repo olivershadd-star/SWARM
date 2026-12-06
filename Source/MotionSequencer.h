@@ -51,6 +51,7 @@ public:
     FieldMask readPlayback (anks::Patch&) const noexcept;
     float getPhase (size_t lane) const noexcept;
     void monitorKnob (int field, float position = 0.0f) noexcept;
+    void touchKnob (int field, float position = 0.0f) noexcept;
 
 private:
     struct Snapshot
@@ -86,6 +87,8 @@ private:
     std::atomic<FieldMask> playedFields { 0 };
     std::atomic<int> monitorField { -1 };
     std::atomic<float> monitorPosition { 0.0f };
+    std::atomic<int> touchField { -1 };
+    std::atomic<float> touchPosition { 0.0f };
     FieldMask destinations = 0, blockDestinations = 0;
     int monitoredField = -1, updateInterval = 48;
     float monitoredPosition = 0.0f;

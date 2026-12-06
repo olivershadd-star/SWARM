@@ -80,6 +80,20 @@ bool checkControl (const char* id)
     if (name == "delayTime" || name == "delayFeedback")
         setParameter (processor, "delayMix", 0.65f);
 
+    if (name == "decay")
+        setParameter (processor, "sustain", 0.18f);
+    if (name == "voiceFilter")
+        setParameter (processor, "filterEnv", 0.8f);
+    if (name == "voiceFilter" || name == "filterDecay" || name == "filterEnv" || name == "filterMode"
+        || name == "keyTrack" || name == "routeDepth1")
+    {
+        setParameter (processor, "cutoff", 680.0f);
+        if (name != "voiceFilter")
+            setParameter (processor, "voiceFilter", 1.0f);
+        if (name == "filterDecay")
+            setParameter (processor, "filterEnv", 0.8f);
+    }
+
     slider->setValue (slider->getMinimum(), juce::sendNotificationSync);
     const auto lowParam = processor.parameters.getRawParameterValue (id)->load();
     const auto low = render (processor, name == "wheelCutoff");
@@ -93,6 +107,26 @@ bool checkControl (const char* id)
     const bool response = lowParam < highParam && std::isfinite (relativeDifference)
                           && relativeDifference > 0.02;
     return response && (name != "output" || rms (low) < 0.0001);
+}
+
+bool checkFactorySounds()
+{
+    auto processor = std::make_unique<SwarmProcessor>();
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
+    auto* menu = findControl<juce::ComboBox> (*editor, "factory-preset");
+    if (menu == nullptr || menu->getNumItems() < 7)
+        return false;
+    menu->setSelectedId (2, juce::sendNotificationSync);
+    const auto bass = render (*processor);
+    menu->setSelectedId (4, juce::sendNotificationSync);
+    const auto pluck = render (*processor);
+    const bool audible = rms (bass) > 0.005 && rms (pluck) > 0.003
+                      && rms (bass, &pluck) / rms (bass) > 0.35;
+    menu->setSelectedId (6, juce::sendNotificationSync);
+    unsigned revision = 0;
+    const auto lane = processor->motion.getLane (0, revision);
+    return audible && processor->getEffectivePatch().voiceFilter > 0.99f
+           && lane.playing && lane.routes[0].field >= 0;
 }
 
 bool checkMotionSequencer()
@@ -202,7 +236,7 @@ bool checkMotionSequencer()
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI juce;
-    bool passed = checkMotionSequencer();
+    bool passed = checkMotionSequencer() && checkFactorySounds();
     for (const auto* id : SwarmProcessor::patchParameterIds)
     {
         passed = checkControl (id) && passed;

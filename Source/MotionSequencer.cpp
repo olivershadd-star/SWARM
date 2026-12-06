@@ -257,11 +257,18 @@ bool MotionSequencer::beginBlock() noexcept
     }
     blockDestinations = destinations;
     monitoredField = monitorField.load (std::memory_order_acquire);
-    if (monitoredField >= 0)
+    const int touched = touchField.load (std::memory_order_acquire);
+    if (touched >= 0 && (destinations & fieldBit (static_cast<size_t> (touched))) != 0)
+    {
+        monitoredField = touched;
+        monitoredPosition = touchPosition.load (std::memory_order_relaxed);
+    }
+    else if (monitoredField >= 0)
     {
         monitoredPosition = monitorPosition.load (std::memory_order_relaxed);
-        blockDestinations |= fieldBit (static_cast<size_t> (monitoredField));
     }
+    if (monitoredField >= 0)
+        blockDestinations |= fieldBit (static_cast<size_t> (monitoredField));
     return blockDestinations != 0;
 }
 
@@ -346,4 +353,11 @@ void MotionSequencer::monitorKnob (int field, float position) noexcept
 {
     monitorPosition.store (position, std::memory_order_relaxed);
     monitorField.store (field, std::memory_order_release);
+}
+
+
+void MotionSequencer::touchKnob (int field, float position) noexcept
+{
+    touchPosition.store (position, std::memory_order_relaxed);
+    touchField.store (field, std::memory_order_release);
 }

@@ -1,4 +1,4 @@
-# ANKS LABS — SWARM / 01 (version v0.9.1)
+# ANKS LABS — SWARM / 01 (version v0.10.0)
 
 Un **synthétiseur ANKS Labs** à deux essaims de dents de scie et morphing XY. Les banques rose et verte encadrent le pad central, dans l’esprit de l’organisation de Native Instruments Super*Saw.
 
@@ -89,6 +89,13 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
 5. Enregistrez le projet Ableton pour conserver les paramètres, les scènes
    et les retouches du Morpher.
 
+## Voix, essaims et presets
+
+- **Voix** ajoute Déclin et Sustain à l’enveloppe de volume. Dosez **Filtre par note** pour passer du filtre partagé à un filtre par note. Type filtre traverse LP, BP et HP. Suivi clavier, Env. filtre et Déclin timbre façonnent chaque note.
+- **Essaims** ajuste la courbe de dispersion des oscillateurs et la part de mouvement envoyée au panoramique et au niveau, banque par banque. Les trims à zéro rappellent le mouvement lié des versions précédentes.
+- **Routage** propose deux liens par note. Choisissez une source, une destination et une profondeur signée. Pour une destination filtre par note, augmentez **Filtre par note** dans l’onglet Voix.
+- **Presets** propose Init et six sons originaux. **Ouvrir** et **Sauver** manipulent des fichiers `.swarm` avec leurs scènes et courbes. Choisir un preset d’usine recharge les quatre coins et les pistes. Les réglages de polyphonie et de qualité restent accessibles dans l’en-tête.
+
 ## Séquenceur interne
 
 1. Ouvrez **Séquenceur** dans l’en-tête. Sur la piste 1, **Lecture** fait jouer
@@ -105,8 +112,8 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
    Une profondeur négative inverse le mouvement.
 4. Sur une piste, cliquez sur **REC**, puis tournez le potard à enregistrer.
    La prise démarre au premier geste et garde les pauses. Cliquez à nouveau
-   sur **REC** pour terminer. La prise remplace la courbe et les destinations
-   de cette piste et rejoue votre geste en boucle. Utilisez une autre piste
+   sur **REC** pour terminer. La prise remplace la courbe, garde les autres liens disponibles
+   et rejoue votre geste en boucle. Utilisez une autre piste
    pour conserver un LFO en parallèle. À 32 secondes, l’enregistrement se
    termine automatiquement.
 

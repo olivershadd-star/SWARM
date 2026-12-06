@@ -184,7 +184,7 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     for (size_t i = 0; i < names.size(); ++i)
     {
         const bool inA = i < 3 || (i >= 13 && i < 16) || (i >= 31 && i < 33);
-        const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19) || i >= 33;
+        const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19) || (i >= 33 && i < 35);
         names[i] = juce::String (inA ? "A " : (inB ? "B " : "")) + juce::String::fromUTF8 (knobNames[i]);
     }
     for (size_t i = 0; i < lanes.size(); ++i)
@@ -499,8 +499,14 @@ void SequencerEditor::stopRecord()
             capturePoint (elapsed);
             lane.curve = recordedCurve (elapsed);
             lane.seconds = std::max (MotionSequencer::minimumSeconds, static_cast<float> (elapsed));
-            lane.routes = {};
-            lane.routes.front() = { recordingField, 1.0f };
+            auto route = std::find_if (lane.routes.begin(), lane.routes.end(),
+                                       [this] (const auto& link) { return link.field == recordingField; });
+            if (route == lane.routes.end())
+                route = std::find_if (lane.routes.begin(), lane.routes.end(),
+                                      [] (const auto& link) { return link.field < 0; });
+            if (route == lane.routes.end())
+                route = lane.routes.begin();
+            *route = { recordingField, 1.0f };
             lane.recorded = lane.playing = true;
             writeLane (true);
         }

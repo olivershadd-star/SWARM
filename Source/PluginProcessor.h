@@ -39,7 +39,9 @@ public:
         "tuneA", "densityA", "shapeA", "tuneB", "densityB", "shapeB",
         "lfoRate", "lfoDepth", "delayMix", "delayTime", "delayFeedback",
         "lfoMix", "lfoShape", "lfoDetune", "lfoWave", "lfoPoly", "velocityShape", "wheelCutoff",
-        "centerA", "pulseA", "centerB", "pulseB"
+        "centerA", "pulseA", "centerB", "pulseB",
+        "decay", "sustain", "voiceFilter", "filterDecay", "filterEnv", "filterMode", "keyTrack",
+        "spreadA", "panMotionA", "ampMotionA", "spreadB", "panMotionB", "ampMotionB", "routeDepth1", "routeDepth2"
     };
     static juce::StringArray voiceBudgetChoices();
     int getVoiceBudget() const noexcept;
@@ -48,6 +50,8 @@ public:
     juce::AudioProcessorValueTreeState parameters;
     MotionSequencer motion { patchParameterIds };
     const juce::NormalisableRange<double>& getKnobRange (size_t field) const noexcept { return knobRanges[field]; }
+    static juce::StringArray factoryPresetNames();
+    void loadFactoryPreset (int index);
     void captureScene (int sceneIndex);
     void recallScene (int sceneIndex);
     void setSceneParameter (int sceneIndex, const juce::String& id, float value);
@@ -62,6 +66,8 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout();
+    void applyLivePatch (const anks::Patch&);
+    anks::VoiceRoutes readVoiceRoutes() const noexcept;
     anks::Patch readLivePatch() const noexcept;
     anks::Patch readBlendedScenes() const noexcept;
     void applyMorphTrims (anks::Patch&) const noexcept;
@@ -73,6 +79,7 @@ private:
     const std::atomic<float>* morphX = nullptr;
     const std::atomic<float>* morphY = nullptr;
     const std::atomic<float>* voiceBudget = nullptr;
+    std::array<const std::atomic<float>*, 2> routeSources {}, routeDestinations {};
     const std::atomic<float>* oscillatorQuality = nullptr;
     struct AtomicScene
     {
