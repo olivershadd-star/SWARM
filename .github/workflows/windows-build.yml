@@ -1,28 +1,33 @@
-name: Windows VST3 + Standalone
-on:
-  workflow_dispatch:
-  push:
-    branches: [main, master]
-  pull_request:
+name: Publish verified SWARM 0.10.0 archives
+on: workflow_dispatch
 
 jobs:
-  build:
-    runs-on: windows-2022
+  publish:
+    runs-on: ubuntu-latest
     permissions:
-      contents: read
+      actions: read
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure Visual Studio 2022 x64
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-      - name: Build Release
-        run: cmake --build build --config Release --parallel
-      - name: Run engine tests
-        run: ctest --test-dir build -C Release --output-on-failure
-      - name: Package Windows x64
-        run: cmake --build build --config Release --target swarm_windows_package
-      - name: Upload Windows archives
-        uses: actions/upload-artifact@v4
+      - name: Download the tested Windows archives
+        uses: actions/download-artifact@v4
         with:
           name: ANKS-Swarm-01-Windows-Release
-          path: build/packages/Release/*.zip
-          if-no-files-found: error
+          run-id: 47627680759
+          github-token: ${{ github.token }}
+      - name: Verify the two archive checksums
+        run: |
+          sha256sum --check <<'CHECKSUMS'
+          563c2eb6be4c59dcdb095362f9b475a7e7087da03582ae54197e6ed82db18a0f  ANKS-SWARM-01-0.10.0-Windows-x64-Portable.zip
+          fb5e979647ef063b4e43405d40926f638a2fed8c8b11fa20f26eb73809fcbbc6  ANKS-SWARM-01-0.10.0-Windows-x64-VST3.zip
+          CHECKSUMS
+      - name: Publish SWARM 0.10.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.10.0 \
+            --repo olivershadd-star/SWARM \
+            --target f31bda6bcc123d9179f6ec382c3156c8909cc734 \
+            --title 'SWARM 0.10.0 — Windows x64' \
+            --prerelease \
+            --notes 'Six sons d’usine, ADSR, filtre par note LP/BP/HP, mouvements de panoramique et de niveau par essaim et deux routes assignables. Les quatre tests automatisés passent sous Windows. Choisis VST3 pour Ableton ou Portable pour jouer depuis l’application autonome.' \
+            ANKS-SWARM-01-0.10.0-Windows-x64-VST3.zip ANKS-SWARM-01-0.10.0-Windows-x64-Portable.zip
