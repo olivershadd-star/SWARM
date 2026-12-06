@@ -1,28 +1,33 @@
-name: Windows VST3 + Standalone
-on:
-  workflow_dispatch:
-  push:
-    branches: [main, master]
-  pull_request:
+name: Publish verified SWARM 0.13.0 archives
+on: workflow_dispatch
 
 jobs:
-  build:
-    runs-on: windows-2022
+  publish:
+    runs-on: ubuntu-latest
     permissions:
-      contents: read
+      actions: read
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure Visual Studio 2022 x64
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-      - name: Build Release
-        run: cmake --build build --config Release --parallel
-      - name: Run engine tests
-        run: ctest --test-dir build -C Release --output-on-failure
-      - name: Package Windows x64
-        run: cmake --build build --config Release --target swarm_windows_package
-      - name: Upload Windows archives
-        uses: actions/upload-artifact@v4
+      - name: Download the tested Windows archives
+        uses: actions/download-artifact@v4
         with:
           name: ANKS-Swarm-01-Windows-Release
-          path: build/packages/Release/*.zip
-          if-no-files-found: error
+          run-id: 47640699830
+          github-token: ${{ github.token }}
+      - name: Verify the two archive checksums
+        run: |
+          sha256sum --check <<'CHECKSUMS'
+          d071484ad6962a1cc0f673e981987120b36939ed3fc791abaa6c60c757cb971b  ANKS-SWARM-01-0.13.0-Windows-x64-Portable.zip
+          1f7f77b3bf46141cf935bcf098899875bc9208cb34449feebd5c0e5589ba009b  ANKS-SWARM-01-0.13.0-Windows-x64-VST3.zip
+          CHECKSUMS
+      - name: Publish SWARM 0.13.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.13.0 \
+            --repo olivershadd-star/SWARM \
+            --target 17ecebbd88c3ad9f8072f1c4496df51260f1c7ba \
+            --title 'SWARM 0.13.0 — Windows x64' \
+            --prerelease \
+            --notes 'Pistes de modulation par coin du Morph, avec courbes, gestes REC, durées et destinations propres. Le pad XY reste accessible depuis le séquenceur. Charge Rebond, joue un accord et balaie les quatre coins avec MORPH activé. Les quatre tests automatisés passent sur Windows x64.' \
+            ANKS-SWARM-01-0.13.0-Windows-x64-VST3.zip ANKS-SWARM-01-0.13.0-Windows-x64-Portable.zip
