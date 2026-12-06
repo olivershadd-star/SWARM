@@ -567,6 +567,35 @@ void SwarmProcessor::loadFactoryPreset (int index)
             lane.nodes[4] = { 1.0f, 0.18f, 0.0f };
         }
         motion.setLane (0, lane, true);
+        if (index == 5)
+        {
+            lane.beatDivision = 5; // Two quarter-note beats.
+            lane.nodeCount = 5;
+            lane.nodes[0] = { 0.0f, 0.87f, 0.8f };
+            lane.nodes[1] = { 0.16f, 0.15f, -0.5f };
+            lane.nodes[2] = { 0.42f, 0.2f, 0.5f };
+            lane.nodes[3] = { 0.72f, 0.75f, -0.65f };
+            lane.nodes[4] = { 1.0f, 0.87f, 0.0f };
+            const auto route = [] (const char* id, float depth)
+            {
+                const auto found = std::find_if (patchIds.begin(), patchIds.end(), [id] (const char* field)
+                {
+                    return juce::String (field) == id;
+                });
+                jassert (found != patchIds.end());
+                return MotionSequencer::Route { static_cast<int> (found - patchIds.begin()), depth };
+            };
+            lane.routes = { route ("mix", 0.78f), route ("pulseB", 0.9f), route ("reverbMix", 0.55f) };
+            motion.setLane (0, lane, true, 2);
+            lane.playing = false;
+            motion.setLane (0, lane, true, 3);
+            lane.playing = true;
+            lane.beatDivision = 7;
+            lane.nodes[1] = { 0.31f, 0.92f, 0.28f };
+            lane.nodes[2] = { 0.62f, 0.12f, -0.35f };
+            lane.routes = { route ("drive", 0.75f), route ("chorusMix", 0.7f), route ("cutoff", 0.32f) };
+            motion.setLane (0, lane, true, 4);
+        }
     }
     const auto choice = [this] (const char* id, int value)
     {
@@ -662,10 +691,12 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     if (numSamples == 0) return;
 
     anks::Patch target;
+    std::optional<std::array<float, 4>> motionWeights;
     if (morphEnabled->load (std::memory_order_relaxed) >= 0.5f)
     {
         const float x = morphX->load (std::memory_order_relaxed);
         const float y = morphY->load (std::memory_order_relaxed);
+        motionWeights = anks::sceneWeights (x, y);
         bool changed = x != lastMorphX || y != lastMorphY;
         for (size_t i = 0; i < scenes.size(); ++i)
             if (scenes[i].tryLoad (audioScenes[i], &audioGenerations[i]))
@@ -696,7 +727,7 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
                     clock.ppq = *ppq;
                 clock.playing = position->getIsPlaying();
             }
-    const bool animated = motion.beginBlock (clock);
+    const bool animated = motion.beginBlock (clock, motionWeights);
     if (! animated)
         engine.setPatch (target);
     engine.setVoiceLimit (getVoiceBudget());

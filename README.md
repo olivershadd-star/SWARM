@@ -1,4 +1,4 @@
-# ANKS LABS — SWARM / 01 (version v0.12.0)
+# ANKS LABS — SWARM / 01 (version v0.13.0)
 
 Un **synthétiseur ANKS Labs** à deux essaims de dents de scie et morphing XY. Les banques rose et verte encadrent le pad central, dans l’esprit de l’organisation de Native Instruments Super*Saw.
 
@@ -103,6 +103,20 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
 - Chaque piste choisit des secondes ou une durée de 1/4 à 16 temps. Le BPM interne de 30 à 300 fonctionne en autonome. **Tempo hote** suit le tempo et, lorsqu’il est disponible, la position du séquenceur hôte. Une piste réglée en secondes conserve sa vitesse. REC capture la durée en secondes et le retour arrière restaure le réglage précédent.
 
 ## Séquenceur interne
+
+Le menu **Commun (LIVE) / Coin A–D** choisit la piste à éditer. Un coin
+suit la piste commune jusqu’au premier changement. Sa variante peut
+avoir une autre forme, une autre durée, d’autres destinations ou être
+arrêtée. **Revenir au commun** retire cette variante. Avec **MORPH**
+activé, le petit pad à côté de la courbe mélange les mouvements des
+coins en continu. Le graphe montre la piste sélectionnée pour l’édition.
+
+Pour écouter un exemple, chargez **Rebond**, lancez une note ou un accord,
+ouvrez **Séquenceur** et activez **MORPH**. Le coin A balaie le filtre et
+l’onde B. Le coin B anime le mélange des essaims, la largeur d’impulsion
+et la réverbération. Le coin C est immobile sur cette piste. Le coin D
+anime la saturation, le chorus et le filtre. Les anciens patches démarrent
+avec leurs pistes communes et peuvent recevoir des variantes par coin.
 
 **Segments** ouvre l’édition de points. Clique dans le graphe pour ajouter un point, puis déplace-le. La courbure agit sur le segment suivant. La grille facultative divise le cycle en 16 et **Retirer** supprime le point sélectionné. Le sélecteur de zoom agrandit la zone autour du point. La molette fait défiler la vue agrandie. **Copier** et **Coller** transfèrent la forme entre pistes, en gardant les destinations et la durée de la piste d’arrivée. La première édition en segments échantillonne la courbe existante. **Annuler** restaure le dernier état de la piste, y compris après REC. Le dessin libre reste disponible en désactivant Segments.
 

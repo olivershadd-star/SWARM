@@ -217,6 +217,107 @@ bool checkSequencerClock()
            && restored->motion.followsHost() && clockLane.beatDivision == 4;
 }
 
+bool checkMorphMotion()
+{
+    auto processor = std::make_unique<SwarmProcessor>();
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
+    auto* view = findControl<juce::TextButton> (*editor, "show-sequencer");
+    auto* scope = findControl<juce::ComboBox> (*editor, "seq-scope");
+    auto* rebound = findControl<juce::TextButton> (*editor, "seq-rebound");
+    auto* undo = findControl<juce::TextButton> (*editor, "seq-undo");
+    auto* shared = findControl<juce::TextButton> (*editor, "seq-shared");
+    auto* pad = findControl<juce::Component> (*editor, "morph-pad");
+    if (view == nullptr || scope == nullptr || rebound == nullptr || undo == nullptr
+        || shared == nullptr || pad == nullptr)
+        return false;
+    view->onClick();
+    auto& motion = processor->motion;
+    scope->setSelectedId (2, juce::sendNotificationSync);
+    const bool inherits = ! motion.hasCornerLane (0, 1);
+    rebound->onClick();
+    const bool forked = motion.hasCornerLane (0, 1) && shared->isVisible();
+    undo->onClick();
+    const bool reverted = ! motion.hasCornerLane (0, 1);
+    rebound->onClick();
+    shared->onClick();
+    bool passed = pad->isVisible() && pad->getWidth() < 100
+        && inherits && forked && reverted && ! motion.hasCornerLane (0, 1);
+
+    // Every corner has the same base sound here, so all audible differences
+    // come from the selected sequencer routes.
+    setParameter (*processor, "mix", 0.5f);
+    setParameter (*processor, "drive", 0.5f);
+    for (int corner = 0; corner < 4; ++corner)
+        processor->captureScene (corner);
+    unsigned revision = 0;
+    auto lane = motion.getLane (0, revision);
+    lane.curve.fill (1.0f);
+    lane.routes = {{{ 6, 0.6f }, {}, {}}};
+    lane.playing = true;
+    motion.setLane (0, lane);
+    lane.curve.fill (0.25f);
+    lane.routes = {{{ 9, 0.8f }, {}, {}}};
+    motion.setLane (0, lane, false, 2);
+    lane.playing = false;
+    motion.setLane (0, lane, false, 3);
+
+    const auto at = [] (SwarmProcessor& instance, bool morph, float x, float y)
+    {
+        setParameter (instance, "morphOn", morph ? 1.0f : 0.0f);
+        setParameter (instance, "morphX", x);
+        setParameter (instance, "morphY", y);
+        instance.prepareToPlay (sampleRate, blockSize);
+        juce::AudioBuffer<float> audio (2, blockSize);
+        juce::MidiBuffer midi;
+        instance.processBlock (audio, midi);
+        auto played = instance.getEffectivePatch();
+        instance.motion.readPlayback (played);
+        return played;
+    };
+    const auto driveRange = processor->getKnobRange (9);
+    const auto baseDrive = driveRange.convertTo0to1 (0.5);
+    const auto close = [] (double first, double second) { return std::abs (first - second) < 0.00015; };
+    const auto cornerA = at (*processor, true, 0.0f, 0.0f);
+    const auto cornerB = at (*processor, true, 1.0f, 0.0f);
+    const auto cornerC = at (*processor, true, 0.0f, 1.0f);
+    const auto middle = at (*processor, true, 0.5f, 0.0f);
+    const auto live = at (*processor, false, 1.0f, 0.0f);
+    passed = passed && close (cornerA.mix, 0.8) && close (cornerB.mix, 0.5)
+        && close (driveRange.convertTo0to1 (cornerB.drive), baseDrive - 0.2)
+        && close (cornerC.mix, 0.5) && close (middle.mix, 0.65)
+        && close (driveRange.convertTo0to1 (middle.drive), baseDrive - 0.1) && close (live.mix, 0.8);
+
+    // Two recorded gestures aimed at the same knob are blended by the two scene weights.
+    lane.playing = lane.recorded = true;
+    lane.routes = {{{ 6, 1.0f }, {}, {}}};
+    lane.curve.fill (0.1f);
+    motion.setLane (0, lane, false, 1);
+    lane.curve.fill (0.9f);
+    lane.beatDivision = 5;
+    motion.setLane (0, lane, false, 2);
+    const auto recorded = at (*processor, true, 0.25f, 0.0f);
+    passed = passed && close (recorded.mix, 0.30);
+    setParameter (*processor, "morphX", 0.0f);
+    const auto soundA = render (*processor);
+    setParameter (*processor, "morphX", 1.0f);
+    const auto soundB = render (*processor);
+
+    juce::MemoryBlock state;
+    processor->getStateInformation (state);
+    auto restored = std::make_unique<SwarmProcessor>();
+    restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    const auto restoredB = restored->motion.getLane (0, revision, 2);
+    const auto recalled = at (*restored, true, 0.25f, 0.0f);
+    passed = passed && restored->motion.hasCornerLane (0, 3) && restoredB.beatDivision == 5
+        && restoredB.recorded && close (recalled.mix, recorded.mix) && rms (soundA, &soundB) > 0.005;
+    restored->motion.restore ({});
+    passed = passed && ! restored->motion.hasCornerLane (0, 1) && ! restored->motion.hasCornerLane (0, 2);
+    std::cout << "Morph motion: A " << cornerA.mix << ", B " << cornerB.mix << ", C " << cornerC.mix
+              << ", halfway " << middle.mix << ", recorded blend " << recorded.mix
+              << ", audible difference " << rms (soundA, &soundB) << '\n';
+    return passed;
+}
+
 bool checkMotionSequencer()
 {
     SwarmProcessor processor;
@@ -366,6 +467,7 @@ int main()
 {
     const juce::ScopedJuceInitialiser_GUI juce;
     bool passed = checkMotionSequencer() && checkFactorySounds() && checkOscillatorEditor() && checkSequencerClock();
+    passed = checkMorphMotion() && passed;
     for (const auto* id : SwarmProcessor::patchParameterIds)
     {
         passed = checkControl (id) && passed;

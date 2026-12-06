@@ -85,23 +85,24 @@ inline constexpr std::array<float Patch::*, 56> patchFields {
 
 inline float swarmCenterGain (float center) noexcept { return 0.02f + 1.96f * center; }
 
-// Four-corner interpolation. Filter frequency is interpolated logarithmically,
-// all other parameters linearly. Snapshots are not audio buffers.
-inline Patch interpolateScenes (const std::array<Patch, 4>& s, float x, float y) noexcept
+inline std::array<float, 4> sceneWeights (float x, float y) noexcept
 {
     x = clamp01 (x);
     y = clamp01 (y);
-    const float wA = (1.0f - x) * (1.0f - y);
-    const float wB = x * (1.0f - y);
-    const float wC = (1.0f - x) * y;
-    const float wD = x * y;
+    return { (1.0f - x) * (1.0f - y), x * (1.0f - y), (1.0f - x) * y, x * y };
+}
+
+// Filter frequency is interpolated logarithmically, other fields linearly.
+inline Patch interpolateScenes (const std::array<Patch, 4>& s, float x, float y) noexcept
+{
+    const auto w = sceneWeights (x, y);
     Patch p;
     for (const auto field : patchFields)
-        p.*field = wA * s[0].*field + wB * s[1].*field + wC * s[2].*field + wD * s[3].*field;
-    p.cutoff = std::exp (wA * std::log (std::max (s[0].cutoff, 10.0f))
-                       + wB * std::log (std::max (s[1].cutoff, 10.0f))
-                       + wC * std::log (std::max (s[2].cutoff, 10.0f))
-                       + wD * std::log (std::max (s[3].cutoff, 10.0f)));
+        p.*field = w[0] * s[0].*field + w[1] * s[1].*field + w[2] * s[2].*field + w[3] * s[3].*field;
+    p.cutoff = std::exp (w[0] * std::log (std::max (s[0].cutoff, 10.0f))
+                       + w[1] * std::log (std::max (s[1].cutoff, 10.0f))
+                       + w[2] * std::log (std::max (s[2].cutoff, 10.0f))
+                       + w[3] * std::log (std::max (s[3].cutoff, 10.0f)));
     return p;
 }
 

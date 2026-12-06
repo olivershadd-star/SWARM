@@ -329,6 +329,7 @@ public:
     {
         setMouseCursor (juce::MouseCursor::CrosshairCursor);
         setTitle ("Morph X/Y");
+        setComponentID ("morph-pad");
     }
 
     void refresh()
@@ -360,16 +361,19 @@ public:
         g.setColour (isEnabled() ? ink : subdued);
         g.fillEllipse (px - 6.0f, py - 6.0f, 12.0f, 12.0f);
         constexpr const char* names[] { "A", "B", "C", "D" };
-        const float weights[] { (1.0f - morphX) * (1.0f - morphY), morphX * (1.0f - morphY),
-                                (1.0f - morphX) * morphY, morphX * morphY };
-        for (int i = 0; i < 4; ++i)
+        const auto weights = anks::sceneWeights (morphX, morphY);
+        const bool compact = isCompact();
+        const int labelWidth = compact ? 12 : 51;
+        const int labelHeight = compact ? 13 : 17;
+        for (size_t i = 0; i < weights.size(); ++i)
         {
-            const auto vx = i % 2 == 0 ? plot.getX() + 7.0f : plot.getRight() - 54.0f;
-            const auto vy = i < 2 ? plot.getY() + 3.0f : plot.getBottom() - 20.0f;
+            const auto vx = i % 2 == 0 ? plot.getX() + 2.0f : plot.getRight() - labelWidth;
+            const auto vy = i < 2 ? plot.getY() + 2.0f : plot.getBottom() - labelHeight;
             auto label = juce::String (names[i]);
-            if (isEnabled())
+            if (isEnabled() && ! compact)
                 label += " " + juce::String (juce::roundToInt (weights[i] * 100.0f)) + "%";
-            text (g, label, {juce::roundToInt (vx), juce::roundToInt (vy), 51, 17}, 11.0f, ink, true);
+            text (g, label, {juce::roundToInt (vx), juce::roundToInt (vy), labelWidth, labelHeight},
+                  compact ? 10.0f : 11.0f, ink, true);
         }
     }
 
@@ -390,7 +394,8 @@ public:
 private:
     SwarmProcessor& processor;
     juce::Point<float> displayedPosition;
-    juce::Rectangle<float> area() const { return getLocalBounds().toFloat().reduced (14.0f); }
+    bool isCompact() const noexcept { return getWidth() < 100; }
+    juce::Rectangle<float> area() const { return getLocalBounds().toFloat().reduced (isCompact() ? 7.0f : 14.0f); }
     juce::RangedAudioParameter* x() const { return processor.parameters.getParameter ("morphX"); }
     juce::RangedAudioParameter* y() const { return processor.parameters.getParameter ("morphY"); }
     void move (juce::Point<float> point)
@@ -742,8 +747,11 @@ void SwarmEditor::showSequencer (bool show)
     if (show)
         editingCorner = false;
     sequencer->setVisible (show);
-    pad->setVisible (! show);
-    morph.setVisible (! show);
+    if (show)
+    {
+        morph.toFront (false);
+        pad->toFront (false);
+    }
     modeLabel.setVisible (! show);
     for (auto& button : recallButtons) button.setVisible (! show);
     morpherView.setToggleState (! show, juce::dontSendNotification);
@@ -811,8 +819,7 @@ void SwarmEditor::timerCallback()
                        juce::dontSendNotification);
     if (showingSequencer)
         sequencer->refresh();
-    else
-        pad->refresh();
+    pad->refresh();
     const auto& p = displayedPatch;
     if (std::array<float, 9> {p.detuneA, p.widthA, p.motionA, p.densityA, p.tuneA, p.shapeA, p.centerA, p.pulseA, p.spreadA}
         != std::array<float, 9> {previous.detuneA, previous.widthA, previous.motionA,
@@ -978,7 +985,10 @@ void SwarmEditor::resized()
     }
 
     auto m = morphPanel.reduced (13, 8);
-    morph.setBounds (m.removeFromTop (31).removeFromRight (90));
+    auto morphButton = m.removeFromTop (31).removeFromRight (90);
+    if (showingSequencer)
+        morphButton = morphPanel.reduced (14, 11).withTrimmedTop (30).withHeight (23).removeFromRight (90);
+    morph.setBounds (morphButton);
     modeLabel.setBounds (m.removeFromBottom (25));
     auto saves = m.removeFromBottom (27);
     auto edits = saves;
@@ -991,6 +1001,8 @@ void SwarmEditor::resized()
         recallButtons[i].setBounds (recalls.removeFromLeft (recalls.getWidth() / remaining).reduced (2, 2));
         saveButtons[i].setBounds (saves.removeFromLeft (saves.getWidth() / remaining).reduced (2, 2));
     }
-    pad->setBounds (m.reduced (2, 5));
     sequencer->setBounds (morphPanel);
+    pad->setBounds (showingSequencer
+        ? sequencer->getMorphPreviewBounds().translated (morphPanel.getX(), morphPanel.getY())
+        : m.reduced (2, 5));
 }

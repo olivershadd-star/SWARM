@@ -265,6 +265,28 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
         };
         addAndMakeVisible (lanes[i]);
     }
+    scopeMenu.setComponentID ("seq-scope");
+    scopeMenu.addItemList ({ "Commun (LIVE)", "Coin A", "Coin B", "Coin C", "Coin D" }, 1);
+    scopeMenu.setSelectedId (1, juce::dontSendNotification);
+    scopeMenu.setTooltip (juce::String::fromUTF8 ("En MORPH, une piste de coin remplace la piste commune à cet endroit. Modifier cette piste crée sa variante."));
+    scopeMenu.onChange = [this]
+    {
+        stopRecord();
+        learning = false;
+        selectedScope = static_cast<size_t> (std::max (0, scopeMenu.getSelectedId() - 1));
+        selectedPoint = selectedNode = 0;
+        readLane();
+    };
+    addAndMakeVisible (scopeMenu);
+    useShared.setComponentID ("seq-shared");
+    useShared.setTooltip (juce::String::fromUTF8 ("Retire la variante de ce coin pour cette piste."));
+    useShared.onClick = [this]
+    {
+        rememberLane();
+        processor.motion.useSharedLane (selectedLane, selectedScope);
+        readLane();
+    };
+    addChildComponent (useShared);
     play.setComponentID ("seq-play");
     play.onClick = [this]
     {
@@ -309,13 +331,15 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     undo.setComponentID ("seq-undo");
     undo.onClick = [this]
     {
-        if (auto& previous = undoLanes[selectedLane]; previous.has_value())
+        if (auto& previous = undoLanes[selectedScope][selectedLane]; previous.has_value())
         {
-            lane = *previous;
+            if (previous->inherited)
+                processor.motion.useSharedLane (selectedLane, selectedScope);
+            else
+                processor.motion.setLane (selectedLane, previous->settings, false, selectedScope);
             previous.reset();
             selectedNode = 0;
-            writeLane();
-            refreshControls();
+            readLane();
         }
     };
     removeNode.onClick = [this]
@@ -497,13 +521,15 @@ SequencerEditor::~SequencerEditor()
 
 void SequencerEditor::readLane()
 {
-    lane = processor.motion.getLane (selectedLane, revision);
+    lane = processor.motion.getLane (selectedLane, revision, selectedScope);
     refreshControls();
 }
 
 void SequencerEditor::writeLane (bool restart)
 {
-    revision = processor.motion.setLane (selectedLane, lane, restart);
+    revision = processor.motion.setLane (selectedLane, lane, restart, selectedScope);
+    if (selectedScope != 0)
+        refreshStatus();
 }
 
 void SequencerEditor::refreshControls()
@@ -530,9 +556,13 @@ void SequencerEditor::refreshControls()
 void SequencerEditor::refreshStatus()
 {
     const bool capturing = armed || recordingField >= 0;
+    const bool ownLane = processor.motion.hasCornerLane (selectedLane, selectedScope);
+    scopeMenu.setEnabled (! capturing);
+    useShared.setVisible (selectedScope != 0 && ownLane);
+    useShared.setEnabled (! capturing);
     segments.setToggleState (segmentMode, juce::dontSendNotification);
     segments.setEnabled (! capturing);
-    undo.setEnabled (! capturing && undoLanes[selectedLane].has_value());
+    undo.setEnabled (! capturing && undoLanes[selectedScope][selectedLane].has_value());
     removeNode.setVisible (segmentMode);
     grid.setVisible (segmentMode);
     bend.setVisible (segmentMode);
@@ -568,7 +598,7 @@ void SequencerEditor::refreshStatus()
         depths[i].setEnabled (! capturing && linked);
         freeRoute = freeRoute || ! linked;
     }
-    juce::String message = lane.recorded ? "Geste" : "LFO";
+    juce::String message = selectedScope != 0 && ! ownLane ? "Piste commune" : (lane.recorded ? "Geste" : "LFO");
     if (recordingField >= 0)
         message = "REC " + names[static_cast<size_t> (recordingField)] + "  "
                   + juce::String (recordingTime(), 1) + " s";
@@ -584,7 +614,7 @@ void SequencerEditor::refresh()
 {
     if (! isVisible())
         return;
-    const auto updated = processor.motion.getRevision (selectedLane);
+    const auto updated = processor.motion.getRevision (selectedLane, selectedScope);
     if (updated != revision && (updated & 1u) == 0 && recordingField < 0)
         readLane();
     if (recordingField >= 0)
@@ -592,7 +622,7 @@ void SequencerEditor::refresh()
         plot->setCurve (recordedCurve (std::max (0.001, recordingTime())));
         refreshStatus();
     }
-    plot->setHead (processor.motion.getPhase (selectedLane), lane.playing && recordingField < 0);
+    plot->setHead (processor.motion.getPhase (selectedLane, selectedScope), lane.playing && recordingField < 0);
 }
 
 void SequencerEditor::selectPoint (size_t index)
@@ -604,7 +634,8 @@ void SequencerEditor::selectPoint (size_t index)
 
 void SequencerEditor::rememberLane()
 {
-    undoLanes[selectedLane] = lane;
+    undoLanes[selectedScope][selectedLane] = LaneEdit { lane, selectedScope != 0
+        && ! processor.motion.hasCornerLane (selectedLane, selectedScope) };
     undo.setEnabled (true);
 }
 
@@ -883,6 +914,11 @@ void SequencerEditor::resized()
     undo.setBounds (transport.removeFromLeft (60).reduced (2, 1));
 
     content.removeFromTop (4);
+    auto scopeRow = content.removeFromTop (24);
+    scopeMenu.setBounds (scopeRow.removeFromLeft (147).reduced (2, 1));
+    useShared.setBounds (scopeRow.removeFromLeft (134).reduced (2, 1));
+    content.removeFromTop (4);
+
     auto timing = content.removeFromTop (26);
     learn.setBounds (timing.removeFromRight (57).reduced (2, 1));
     rebound.setBounds (timing.removeFromRight (75).reduced (2, 1));
@@ -914,6 +950,8 @@ void SequencerEditor::resized()
     pointLevelLabel.setBounds (inspector.removeFromLeft (46));
     pointLevel.setBounds (inspector.removeFromLeft (88));
     status.setBounds (inspector.withTrimmedLeft (8));
+    auto preview = content.removeFromRight (80).withTrimmedLeft (8);
+    morphPreviewBounds = preview.withHeight (preview.getWidth());
     plot->setBounds (content);
 
     for (size_t i = 0; i < targets.size(); ++i)

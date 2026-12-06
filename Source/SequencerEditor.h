@@ -13,10 +13,12 @@ public:
     void startKnobGesture (size_t field, float position);
     void moveKnob (size_t field, float position);
     void resized() override;
+    juce::Rectangle<int> getMorphPreviewBounds() const noexcept { return morphPreviewBounds; }
     void visibilityChanged() override;
 
 private:
     class CurveView;
+    struct LaneEdit { MotionSequencer::Lane settings; bool inherited; };
     struct GesturePoint { double time; float value; };
 
     void readLane();
@@ -43,7 +45,8 @@ private:
     juce::TextButton play { "Lecture" }, record { "REC" }, rebound { "Rebond" }, learn { "Lier" };
     juce::TextButton segments { "Segments" }, removeNode { "Retirer" }, undo { "Annuler" };
     juce::ToggleButton grid { "Grille x16" }, hostClock { "Tempo hote" };
-    juce::ComboBox beatDivision, zoom;
+    juce::ComboBox beatDivision, zoom, scopeMenu;
+    juce::TextButton useShared { "Revenir au commun" };
     juce::TextButton copyShape { "Copier" }, pasteShape { "Coller" };
     juce::Slider bpm;
     std::optional<MotionSequencer::Lane> clipboard;
@@ -53,8 +56,9 @@ private:
     std::array<juce::Slider, MotionSequencer::routeCount> depths;
     MotionSequencer::Lane lane;
     std::unique_ptr<CurveView> plot;
-    std::array<std::optional<MotionSequencer::Lane>, MotionSequencer::laneCount> undoLanes;
-    size_t selectedLane = 0, selectedPoint = 0, selectedNode = 0;
+    juce::Rectangle<int> morphPreviewBounds;
+    std::array<std::array<std::optional<LaneEdit>, MotionSequencer::laneCount>, MotionSequencer::scopeCount> undoLanes;
+    size_t selectedScope = 0, selectedLane = 0, selectedPoint = 0, selectedNode = 0;
     bool segmentMode = false;
     unsigned revision = 0;
     bool learning = false, armed = false;
