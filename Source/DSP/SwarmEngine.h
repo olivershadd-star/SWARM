@@ -5,6 +5,7 @@
 // No heap allocation or locks in the audio rendering path.
 
 #include "BandLimited.h"
+#include "SpaceEffects.h"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -62,10 +63,12 @@ struct Patch
     float spreadA = 0.0f, panMotionA = 0.0f, ampMotionA = 0.0f;
     float spreadB = 0.0f, panMotionB = 0.0f, ampMotionB = 0.0f;
     float routeDepth1 = 0.0f, routeDepth2 = 0.0f;
+    float chorusMix = 0.0f, chorusRate = 0.62f, chorusDepth = 0.48f;
+    float reverbMix = 0.0f, reverbDecay = 1.7f, reverbDamping = 0.54f;
 };
 
 // Append fields to preserve the indexes in existing scenes.
-inline constexpr std::array<float Patch::*, 50> patchFields {
+inline constexpr std::array<float Patch::*, 56> patchFields {
     &Patch::detuneA, &Patch::widthA, &Patch::motionA,
     &Patch::detuneB, &Patch::widthB, &Patch::motionB,
     &Patch::mix, &Patch::cutoff, &Patch::resonance, &Patch::drive, &Patch::attack, &Patch::release, &Patch::output,
@@ -76,7 +79,8 @@ inline constexpr std::array<float Patch::*, 50> patchFields {
     &Patch::centerA, &Patch::pulseA, &Patch::centerB, &Patch::pulseB,
     &Patch::decay, &Patch::sustain, &Patch::voiceFilter, &Patch::filterDecay, &Patch::filterEnv,
     &Patch::filterMode, &Patch::keyTrack, &Patch::spreadA, &Patch::panMotionA, &Patch::ampMotionA,
-    &Patch::spreadB, &Patch::panMotionB, &Patch::ampMotionB, &Patch::routeDepth1, &Patch::routeDepth2
+    &Patch::spreadB, &Patch::panMotionB, &Patch::ampMotionB, &Patch::routeDepth1, &Patch::routeDepth2,
+    &Patch::chorusMix, &Patch::chorusRate, &Patch::chorusDepth, &Patch::reverbMix, &Patch::reverbDecay, &Patch::reverbDamping
 };
 
 inline float swarmCenterGain (float center) noexcept { return 0.02f + 1.96f * center; }
@@ -148,6 +152,7 @@ public:
         const auto capacity = static_cast<size_t> (sampleRate * 0.8) + 4;
         delayLeft.assign (capacity, 0.0f);
         delayRight.assign (capacity, 0.0f);
+        space.prepare (sampleRate);
         current = target;
         oscillatorCurrent = oscillatorTargets;
         oscillatorRamp = 0;
@@ -521,7 +526,9 @@ public:
         const float driveAA = smoothedQuality * clamp01 ((current.drive - 0.25f) * 2.0f);
         outL = saturate (outL, previousDriveInput[0], driveAA);
         outR = saturate (outR, previousDriveInput[1], driveAA);
+        space.processChorus (outL, outR, current.chorusMix, current.chorusRate, current.chorusDepth);
         applyDelay (outL, outR);
+        space.processRoom (outL, outR, current.reverbMix, current.reverbDecay, current.reverbDamping);
         outputLeft = outL * current.output;
         outputRight = outR * current.output;
     }
@@ -534,6 +541,7 @@ private:
     float qualityMixTarget = 0.0f, smoothedQuality = 0.0f;
     std::array<float, 2> previousDriveInput {};
     std::vector<float> delayLeft, delayRight;
+    SpaceEffects space;
     size_t delayWrite = 0;
 
     static void advancePhase (float& phase, float step) noexcept

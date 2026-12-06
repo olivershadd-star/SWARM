@@ -42,7 +42,11 @@ private:
     std::array<juce::TextButton, MotionSequencer::laneCount> lanes;
     juce::TextButton play { "Lecture" }, record { "REC" }, rebound { "Rebond" }, learn { "Lier" };
     juce::TextButton segments { "Segments" }, removeNode { "Retirer" }, undo { "Annuler" };
-    juce::ToggleButton grid { "Grille x16" };
+    juce::ToggleButton grid { "Grille x16" }, hostClock { "Tempo hote" };
+    juce::ComboBox beatDivision, zoom;
+    juce::TextButton copyShape { "Copier" }, pasteShape { "Coller" };
+    juce::Slider bpm;
+    std::optional<MotionSequencer::Lane> clipboard;
     juce::Slider duration, pointTime, pointLevel, bend;
     juce::Label durationLabel, pointTimeLabel, pointLevelLabel, status;
     std::array<juce::ComboBox, MotionSequencer::routeCount> targets;

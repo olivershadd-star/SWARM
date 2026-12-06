@@ -41,7 +41,8 @@ public:
         "lfoMix", "lfoShape", "lfoDetune", "lfoWave", "lfoPoly", "velocityShape", "wheelCutoff",
         "centerA", "pulseA", "centerB", "pulseB",
         "decay", "sustain", "voiceFilter", "filterDecay", "filterEnv", "filterMode", "keyTrack",
-        "spreadA", "panMotionA", "ampMotionA", "spreadB", "panMotionB", "ampMotionB", "routeDepth1", "routeDepth2"
+        "spreadA", "panMotionA", "ampMotionA", "spreadB", "panMotionB", "ampMotionB", "routeDepth1", "routeDepth2",
+        "chorusMix", "chorusRate", "chorusDepth", "reverbMix", "reverbDecay", "reverbDamping"
     };
     static juce::StringArray voiceBudgetChoices();
     int getVoiceBudget() const noexcept;

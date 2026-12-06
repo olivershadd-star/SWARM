@@ -25,6 +25,12 @@ int main()
             patch.keyTrack = 1.0f;
             patch.filterMode = 0.7f;
             patch.sustain = 0.38f;
+            patch.chorusMix = 0.7f;
+            patch.chorusRate = 4.0f;
+            patch.chorusDepth = 1.0f;
+            patch.reverbMix = 0.78f;
+            patch.reverbDecay = 8.0f;
+            patch.reverbDamping = 0.0f;
             patch.cutoff = 18000.0f;
             patch.resonance = patch.drive = patch.output = 1.0f;
             patch.lfoRate = 12.0f;

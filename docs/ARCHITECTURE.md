@@ -1,6 +1,6 @@
 # SWARM / 01 — dossier technique / passation Codex
 
-Version 0.11.0.
+Version 0.12.0.
 
 ## Intention artistique
 
@@ -10,7 +10,7 @@ Synthétiseur à empilements de dents de scie et morphing, fidèle dans l'esprit
 
 ## Modules et routage v0.8
 
-- **JUCE** : entrée MIDI, APVTS, quatre scènes de 50 valeurs, budget de voix
+- **JUCE** : entrée MIDI, APVTS, quatre scènes de 56 valeurs, budget de voix
   et qualité par instance, sortie stéréo.
 - **Moteur C++17** : jusqu’à 16 notes. Chaque note a jusqu’à sept oscillateurs
   dans chacune des deux banques, une enveloppe et une phase de modulation.
@@ -56,6 +56,11 @@ niveau propres. L'intervalle est converti en rapport de fréquence au
 bloc audio. Les changements sont lissés pendant le jeu. Le dessin par
 segments conserve jusqu'à 32 points par piste et reconstruit la même
 table de 2 049 valeurs que celle utilisée pour le dessin libre et REC.
+
+Le chorus stéréo utilise deux lectures interpolées déphasées et précède le
+délai croisé. La réverbération emploie quatre lignes de délai avec
+rétroaction orthogonale et amortissement, après le délai. Les tampons sont
+alloués à la préparation. Les dosages nuls préservent les patches précédents.
 
 ## Séquenceur de modulation
 

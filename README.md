@@ -1,4 +1,4 @@
-# ANKS LABS — SWARM / 01 (version v0.11.0)
+# ANKS LABS — SWARM / 01 (version v0.12.0)
 
 Un **synthétiseur ANKS Labs** à deux essaims de dents de scie et morphing XY. Les banques rose et verte encadrent le pad central, dans l’esprit de l’organisation de Native Instruments Super*Saw.
 
@@ -97,9 +97,14 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
 - **Oscillateurs** donne accès aux 7 oscillateurs de chaque banque. Accord individuel de -24 à +24 demi-tons, panoramique relatif et niveau de 0 à 200 %. Ces réglages sont communs aux quatre coins du Morpher et sauvegardés dans le preset.
 - **Presets** propose Init et 24 sons originaux classés en six familles. **Ouvrir** et **Sauver** manipulent des fichiers `.swarm` avec leurs scènes et courbes. Choisir un preset d’usine recharge les quatre coins et les pistes. Les réglages de polyphonie et de qualité restent accessibles dans l’en-tête.
 
+## Espace et tempo
+
+- **Espace** regroupe le chorus stéréo, le délai croisé et la réverbération. Chorus et réverbération sont dosés séparément sur le bus de sortie. Quelques nappes d’usine permettent de les entendre immédiatement.
+- Chaque piste choisit des secondes ou une durée de 1/4 à 16 temps. Le BPM interne de 30 à 300 fonctionne en autonome. **Tempo hote** suit le tempo et, lorsqu’il est disponible, la position du séquenceur hôte. Une piste réglée en secondes conserve sa vitesse. REC capture la durée en secondes et le retour arrière restaure le réglage précédent.
+
 ## Séquenceur interne
 
-**Segments** ouvre l’édition de points. Clique dans le graphe pour ajouter un point, puis déplace-le. La courbure agit sur le segment suivant. La grille facultative divise le cycle en 16 et **Retirer** supprime le point sélectionné. La première édition en segments échantillonne la courbe existante. **Annuler** restaure le dernier état de la piste, y compris après REC. Le dessin libre reste disponible en désactivant Segments.
+**Segments** ouvre l’édition de points. Clique dans le graphe pour ajouter un point, puis déplace-le. La courbure agit sur le segment suivant. La grille facultative divise le cycle en 16 et **Retirer** supprime le point sélectionné. Le sélecteur de zoom agrandit la zone autour du point. La molette fait défiler la vue agrandie. **Copier** et **Coller** transfèrent la forme entre pistes, en gardant les destinations et la durée de la piste d’arrivée. La première édition en segments échantillonne la courbe existante. **Annuler** restaure le dernier état de la piste, y compris après REC. Le dessin libre reste disponible en désactivant Segments.
 
 
 1. Ouvrez **Séquenceur** dans l’en-tête. Sur la piste 1, **Lecture** fait jouer

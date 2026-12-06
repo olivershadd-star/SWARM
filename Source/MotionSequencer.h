@@ -5,12 +5,14 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 
 class MotionSequencer
 {
 public:
     static constexpr size_t laneCount = 3, routeCount = 3, intervals = 2048;
     static constexpr float minimumSeconds = 0.125f, maximumSeconds = 32.0f;
+    static constexpr std::array<float, 8> beatLengths { 0.25f, 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 8.0f, 16.0f };
     static constexpr size_t fieldCount = anks::patchFields.size();
     using Curve = std::array<float, intervals + 1>;
     using ParameterIds = std::array<const char*, fieldCount>;
@@ -33,6 +35,7 @@ public:
         size_t nodeCount = 0;
         std::array<Route, routeCount> routes {};
         float seconds = 3.0f;
+        int beatDivision = 0;
         bool playing = false;
         bool recorded = false;
     };
@@ -50,7 +53,17 @@ public:
     void restore (const juce::ValueTree&);
 
     void prepare (double sampleRate) noexcept;
-    bool beginBlock() noexcept;
+    struct HostClock
+    {
+        double bpm = 0.0;
+        std::optional<double> ppq;
+        bool playing = true;
+    };
+    void setTempo (float bpm, bool followHost) noexcept;
+    float getTempo() const noexcept { return tempo.load (std::memory_order_relaxed); }
+    bool followsHost() const noexcept { return hostSync.load (std::memory_order_relaxed); }
+    bool beginBlock (const HostClock&) noexcept;
+    bool beginBlock() noexcept { return beginBlock (HostClock {}); }
     int getUpdateInterval() const noexcept { return updateInterval; }
     void apply (anks::Patch&, const KnobRanges&, int sample) const noexcept;
     void endBlock (int samples, const anks::Patch&) noexcept;
@@ -67,6 +80,7 @@ private:
         std::array<std::atomic<int>, routeCount> fields {};
         std::array<std::atomic<float>, routeCount> depths {};
         std::atomic<float> seconds { 3.0f };
+        std::atomic<int> beatDivision { 0 };
         std::atomic<bool> playing { false }, recorded { false };
 
         void store (const Lane&, bool restart) noexcept;
@@ -99,4 +113,6 @@ private:
     int monitoredField = -1, updateInterval = 48;
     float monitoredPosition = 0.0f;
     double playbackSampleRate = 48000.0;
+    std::atomic<float> tempo { 120.0f };
+    std::atomic<bool> hostSync { false };
 };

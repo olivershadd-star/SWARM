@@ -149,6 +149,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout SwarmProcessor::makeParamete
     add ("ampMotionB", "B / Amp Motion Trim", -1.0f, 1.0f, 0.0f);
     add ("routeDepth1", "Voice Modulation 1 Depth", -1.0f, 1.0f, 0.0f);
     add ("routeDepth2", "Voice Modulation 2 Depth", -1.0f, 1.0f, 0.0f);
+    add ("chorusMix", "Chorus Mix", 0.0f, 0.75f, 0.0f);
+    add ("chorusRate", "Chorus Rate", 0.05f, 4.0f, 0.62f);
+    add ("chorusDepth", "Chorus Depth", 0.0f, 1.0f, 0.48f);
+    add ("reverbMix", "Reverb Mix", 0.0f, 0.8f, 0.0f);
+    add ("reverbDecay", "Reverb Decay", 0.25f, 8.0f, 1.7f);
+    add ("reverbDamping", "Reverb Damping", 0.0f, 1.0f, 0.54f);
     const juce::StringArray sources { "Enveloppe timbre", "Velocite", "LFO par note", "Molette CC1", "Variation par note" };
     const juce::StringArray destinations { "Filtre par note", "Onde A", "Onde B", "Mix A/B", "Detune A/B", "Pulse A/B" };
     for (int i = 1; i <= 2; ++i)
@@ -188,7 +194,7 @@ SwarmProcessor::SwarmProcessor()
         const auto range = parameters.getParameter (id)->getNormalisableRange();
         const std::string_view key (id);
         const bool logarithmic = key == "cutoff" || key == "lfoRate" || key == "delayTime"
-                                 || key == "attack" || key == "release" || key == "decay" || key == "filterDecay";
+                                 || key == "attack" || key == "release" || key == "decay" || key == "filterDecay" || key == "chorusRate" || key == "reverbDecay";
         knobRanges[i] = juce::NormalisableRange<double> {
             range.start, range.end,
             [range, logarithmic] (double low, double high, double value)
@@ -516,6 +522,15 @@ void SwarmProcessor::loadFactoryPreset (int index)
             break;
         default: break;
     }
+    if (index == 2 || index == 16 || index == 17 || index == 18)
+    {
+        patch.chorusMix = 0.22f; patch.chorusRate = 0.38f;
+        patch.reverbMix = 0.21f; patch.reverbDecay = 3.2f;
+    }
+    else if (index == 13 || index == 14 || index == 24)
+    {
+        patch.reverbMix = 0.17f; patch.reverbDecay = 1.8f;
+    }
     clearMorphTrims();
     replaceOscillators (layout);
     applyLivePatch (patch);
@@ -670,7 +685,18 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     }
     engine.setOscillatorLayout (getOscillatorLayout());
     engine.setVoiceRoutes (readVoiceRoutes());
-    const bool animated = motion.beginBlock();
+    MotionSequencer::HostClock clock;
+    if (motion.followsHost())
+        if (auto* playHead = getPlayHead())
+            if (const auto position = playHead->getPosition())
+            {
+                if (const auto bpm = position->getBpm())
+                    clock.bpm = *bpm;
+                if (const auto ppq = position->getPpqPosition())
+                    clock.ppq = *ppq;
+                clock.playing = position->getIsPlaying();
+            }
+    const bool animated = motion.beginBlock (clock);
     if (! animated)
         engine.setPatch (target);
     engine.setVoiceLimit (getVoiceBudget());

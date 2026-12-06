@@ -95,6 +95,11 @@ bool checkControl (const char* id)
             setParameter (processor, "filterEnv", 0.8f);
     }
 
+    if (name == "chorusRate" || name == "chorusDepth")
+        setParameter (processor, "chorusMix", 0.65f);
+    if (name == "reverbDecay" || name == "reverbDamping")
+        setParameter (processor, "reverbMix", 0.75f);
+
     slider->setValue (slider->getMinimum(), juce::sendNotificationSync);
     const auto lowParam = processor.parameters.getRawParameterValue (id)->load();
     const auto low = render (processor, name == "wheelCutoff");
@@ -167,6 +172,49 @@ bool checkOscillatorEditor()
            && std::abs (settings[0][3].gain - 0.33f) < 0.001f
            && std::abs (settings[1][3].gain - 1.0f) < 0.001f
            && rms (played, &changed) < 0.0001;
+}
+
+bool checkSequencerClock()
+{
+    auto processor = std::make_unique<SwarmProcessor>();
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
+    auto* view = findControl<juce::TextButton> (*editor, "show-sequencer");
+    auto* select = findControl<juce::ComboBox> (*editor, "seq-beats");
+    auto* bpm = findControl (*editor, "seq-bpm");
+    auto* play = findControl<juce::TextButton> (*editor, "seq-play");
+    if (view == nullptr || select == nullptr || bpm == nullptr || play == nullptr)
+        return false;
+    view->onClick();
+    select->setSelectedId (5, juce::sendNotificationSync);
+    bpm->setValue (90.0, juce::sendNotificationSync);
+    play->onClick();
+    auto& motion = processor->motion;
+    motion.prepare (sampleRate);
+    motion.beginBlock();
+    motion.endBlock (10000, {});
+    motion.beginBlock();
+    motion.endBlock (6000, {});
+    const auto internalPhase = motion.getPhase (0);
+
+    motion.setTempo (90.0f, true);
+    motion.beginBlock ({ 120.0, 7.0, true });
+    motion.endBlock (6000, {});
+    const auto hostPhase = motion.getPhase (0);
+    motion.beginBlock ({ 120.0, 1.5, false });
+    motion.endBlock (6000, {});
+    const auto stoppedPhase = motion.getPhase (0);
+
+    juce::MemoryBlock state;
+    processor->getStateInformation (state);
+    auto restored = std::make_unique<SwarmProcessor>();
+    restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    unsigned revision = 0;
+    const auto clockLane = restored->motion.getLane (0, revision);
+    return std::abs (internalPhase - 0.25f) < 0.001f
+           && std::abs (hostPhase - 0.625f) < 0.001f
+           && std::abs (stoppedPhase - 0.75f) < 0.001f
+           && std::abs (restored->motion.getTempo() - 90.0f) < 0.01f
+           && restored->motion.followsHost() && clockLane.beatDivision == 4;
 }
 
 bool checkMotionSequencer()
@@ -258,6 +306,18 @@ bool checkMotionSequencer()
     passed = passed && undone.curve == straight.curve;
     bend->setValue (80.0, juce::sendNotificationSync);
     const auto savedSegments = processor.motion.getLane (0, revision);
+    auto* zoom = findControl<juce::ComboBox> (*editor, "seq-zoom");
+    auto* copyShape = findControl<juce::TextButton> (*editor, "seq-copy");
+    auto* pasteShape = findControl<juce::TextButton> (*editor, "seq-paste");
+    if (zoom == nullptr || copyShape == nullptr || pasteShape == nullptr)
+        return false;
+    zoom->setSelectedId (3, juce::sendNotificationSync);
+    copyShape->onClick();
+    secondTrack->onClick();
+    pasteShape->onClick();
+    const auto copied = processor.motion.getLane (1, revision);
+    passed = passed && copied.nodeCount == savedSegments.nodeCount && copied.curve == savedSegments.curve
+             && copied.routes[0].field == -1;
     segments->onClick();
 
     secondTrack->onClick();
@@ -305,7 +365,7 @@ bool checkMotionSequencer()
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI juce;
-    bool passed = checkMotionSequencer() && checkFactorySounds() && checkOscillatorEditor();
+    bool passed = checkMotionSequencer() && checkFactorySounds() && checkOscillatorEditor() && checkSequencerClock();
     for (const auto* id : SwarmProcessor::patchParameterIds)
     {
         passed = checkControl (id) && passed;

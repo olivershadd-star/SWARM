@@ -27,10 +27,26 @@ public:
         repaint();
     }
 
+    void setZoom (float scale, float center)
+    {
+        viewSpan = 1.0f / scale;
+        viewStart = std::clamp (center - 0.5f * viewSpan, 0.0f, 1.0f - viewSpan);
+        head = -1;
+        resized();
+        repaint();
+    }
+
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
+    {
+        if (viewSpan < 1.0f)
+            setZoom (1.0f / viewSpan, viewStart + viewSpan * (0.5f - wheel.deltaY * 0.75f));
+    }
+
     void setHead (float phase, bool playing)
     {
         const auto bounds = area();
-        const int nextHead = playing ? juce::roundToInt (bounds.getX() + phase * bounds.getWidth()) : -1;
+        const bool visible = playing && phase >= viewStart && phase <= viewStart + viewSpan;
+        const int nextHead = visible ? juce::roundToInt (bounds.getX() + (phase - viewStart) * bounds.getWidth() / viewSpan) : -1;
         if (head != nextHead)
         {
             if (head >= 0)
@@ -47,10 +63,12 @@ public:
         const auto bounds = area();
         if (bounds.isEmpty())
             return;
-        for (size_t i = 0; i <= intervals; ++i)
+        const auto first = static_cast<size_t> (std::floor (viewStart * intervals));
+        const auto last = std::min (intervals, static_cast<size_t> (std::ceil ((viewStart + viewSpan) * intervals)));
+        for (size_t i = first; i <= last; ++i)
         {
             const auto point = pointFor (i, curve[i]);
-            if (i == 0)
+            if (i == first)
                 path.startNewSubPath (point);
             else
                 path.lineTo (point);
@@ -71,7 +89,7 @@ public:
             if (i % 2 == 0)
             {
                 g.setColour (muted);
-                g.drawText (juce::String (i * 25 / 2) + "%", x - 19, getHeight() - 17, 38, 15,
+                g.drawText (juce::String (100.0f * (viewStart + viewSpan * static_cast<float> (i) / 8.0f), viewSpan < 1.0f ? 1 : 0) + "%", x - 19, getHeight() - 17, 38, 15,
                             juce::Justification::centred, false);
             }
         }
@@ -89,7 +107,11 @@ public:
         }
         const bool capturing = editor.recordingField >= 0;
         g.setColour (capturing ? recordingColour : accent);
-        g.strokePath (path, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
+        {
+            const juce::Graphics::ScopedSaveState guard (g);
+            g.reduceClipRegion (bounds.toNearestInt());
+            g.strokePath (path, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
+        }
         if (head >= 0)
         {
             g.setColour (bright.withAlpha (0.65f));
@@ -100,6 +122,8 @@ public:
             for (size_t i = 0; i < editor.lane.nodeCount; ++i)
             {
                 const auto& node = editor.lane.nodes[i];
+                if (node.time < viewStart || node.time > viewStart + viewSpan)
+                    continue;
                 const auto point = pointFor (static_cast<size_t> (std::lround (node.time * intervals)), node.level);
                 g.setColour (i == editor.selectedNode ? bright : accent);
                 g.fillEllipse (point.x - 4.0f, point.y - 4.0f, 8.0f, 8.0f);
@@ -110,7 +134,8 @@ public:
             const auto index = editor.selectedPoint;
             const auto point = pointFor (index, curve[index]);
             g.setColour (bright);
-            g.fillEllipse (point.x - 3.0f, point.y - 3.0f, 6.0f, 6.0f);
+            if (bounds.contains (point.x, bounds.getCentreY()))
+                g.fillEllipse (point.x - 3.0f, point.y - 3.0f, 6.0f, 6.0f);
         }
     }
 
@@ -126,6 +151,8 @@ public:
             for (size_t i = 0; i < editor.lane.nodeCount; ++i)
             {
                 const auto& node = editor.lane.nodes[i];
+                if (node.time < viewStart || node.time > viewStart + viewSpan)
+                    continue;
                 const auto point = pointFor (static_cast<size_t> (std::lround (node.time * intervals)), node.level);
                 const auto distance = point.getDistanceFrom (event.position);
                 if (distance < best)
@@ -184,7 +211,8 @@ private:
     juce::Point<float> pointFor (size_t index, float value) const
     {
         const auto bounds = area();
-        return { bounds.getX() + static_cast<float> (index) * bounds.getWidth() / static_cast<float> (intervals),
+        return { bounds.getX() + (static_cast<float> (index) / static_cast<float> (intervals) - viewStart)
+                                        * bounds.getWidth() / viewSpan,
                  bounds.getBottom() - value * bounds.getHeight() };
     }
 
@@ -192,7 +220,7 @@ private:
     {
         const auto bounds = area();
         const auto position = std::clamp ((x - bounds.getX()) / bounds.getWidth(), 0.0f, 1.0f);
-        return static_cast<size_t> (juce::roundToInt (position * static_cast<float> (intervals)));
+        return static_cast<size_t> (juce::roundToInt ((viewStart + position * viewSpan) * static_cast<float> (intervals)));
     }
 
     float valueAt (float y) const
@@ -208,6 +236,7 @@ private:
     size_t previous = 0;
     float previousValue = 0.0f, previousY = 0.0f;
     int head = -1;
+    float viewStart = 0.0f, viewSpan = 1.0f;
 };
 
 SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobNames)
@@ -269,6 +298,11 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     segments.onClick = [this]
     {
         segmentMode = ! segmentMode;
+        if (! segmentMode)
+        {
+            zoom.setSelectedId (1, juce::dontSendNotification);
+            plot->setZoom (1.0f, 0.5f);
+        }
         refreshControls();
         resized();
     };
@@ -297,7 +331,40 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
         writeLane();
         refreshControls();
     };
-    addChildComponent (grid);
+    zoom.addItemList ({ "100 %", "200 %", "400 %" }, 1);
+    zoom.setComponentID ("seq-zoom");
+    zoom.setSelectedId (1, juce::dontSendNotification);
+    zoom.setTooltip ("Zoom autour du point. La molette fait defiler la courbe.");
+    zoom.onChange = [this]
+    {
+        const auto factor = zoom.getSelectedId() == 3 ? 4.0f : (zoom.getSelectedId() == 2 ? 2.0f : 1.0f);
+        const auto center = lane.nodeCount > 0 ? lane.nodes[selectedNode].time
+                          : static_cast<float> (selectedPoint) / static_cast<float> (intervals);
+        plot->setZoom (factor, center);
+    };
+    copyShape.setComponentID ("seq-copy");
+    pasteShape.setComponentID ("seq-paste");
+    copyShape.onClick = [this]
+    {
+        clipboard = lane;
+        refreshStatus();
+    };
+    pasteShape.onClick = [this]
+    {
+        if (! clipboard.has_value())
+            return;
+        rememberLane();
+        lane.curve = clipboard->curve;
+        lane.nodes = clipboard->nodes;
+        lane.nodeCount = clipboard->nodeCount;
+        lane.recorded = clipboard->recorded;
+        selectedNode = 0;
+        writeLane();
+        refreshControls();
+    };
+    for (auto* control : { static_cast<juce::Component*> (&grid), static_cast<juce::Component*> (&zoom),
+                           static_cast<juce::Component*> (&copyShape), static_cast<juce::Component*> (&pasteShape) })
+        addChildComponent (*control);
     for (auto* button : { &play, &record, &rebound, &learn, &segments, &undo, &removeNode })
         addAndMakeVisible (*button);
 
@@ -324,6 +391,29 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
         slider.setColour (juce::Slider::thumbColourId, accent);
         addAndMakeVisible (slider);
     };
+    setupSlider (bpm, "seq-bpm", " BPM", 1, 84);
+    bpm.setRange (30.0, 300.0, 0.1);
+    bpm.setTooltip ("Tempo interne et valeur de secours si l'hote ne fournit pas son tempo.");
+    bpm.onValueChange = [this]
+    {
+        processor.motion.setTempo (static_cast<float> (bpm.getValue()), hostClock.getToggleState());
+    };
+    hostClock.setComponentID ("seq-host-clock");
+    hostClock.onClick = [this]
+    {
+        processor.motion.setTempo (static_cast<float> (bpm.getValue()), hostClock.getToggleState());
+    };
+    addAndMakeVisible (hostClock);
+    beatDivision.setComponentID ("seq-beats");
+    beatDivision.addItemList ({ "Secondes", "1/4 temps", "1/2 temps", "1 temps", "2 temps", "3 temps",
+                                "4 temps", "8 temps", "16 temps" }, 1);
+    beatDivision.onChange = [this]
+    {
+        lane.beatDivision = std::max (0, beatDivision.getSelectedId() - 1);
+        writeLane (true);
+        refreshStatus();
+    };
+    addAndMakeVisible (beatDivision);
     setupSlider (duration, "seq-duration", " s", 3, 70);
     duration.setRange (MotionSequencer::minimumSeconds, MotionSequencer::maximumSeconds, 0.001);
     duration.setSkewFactorFromMidPoint (3.0);
@@ -421,6 +511,9 @@ void SequencerEditor::refreshControls()
     for (size_t i = 0; i < lanes.size(); ++i)
         lanes[i].setToggleState (i == selectedLane, juce::dontSendNotification);
     duration.setValue (lane.seconds, juce::dontSendNotification);
+    beatDivision.setSelectedId (lane.beatDivision + 1, juce::dontSendNotification);
+    bpm.setValue (processor.motion.getTempo(), juce::dontSendNotification);
+    hostClock.setToggleState (processor.motion.followsHost(), juce::dontSendNotification);
     for (size_t i = 0; i < targets.size(); ++i)
     {
         targets[i].setSelectedId (lane.routes[i].field + 2, juce::dontSendNotification);
@@ -443,6 +536,12 @@ void SequencerEditor::refreshStatus()
     removeNode.setVisible (segmentMode);
     grid.setVisible (segmentMode);
     bend.setVisible (segmentMode);
+    zoom.setVisible (segmentMode);
+    copyShape.setVisible (segmentMode);
+    pasteShape.setVisible (segmentMode);
+    zoom.setEnabled (! capturing);
+    copyShape.setEnabled (! capturing);
+    pasteShape.setEnabled (! capturing && clipboard.has_value());
     removeNode.setEnabled (! capturing && selectedNode > 0 && selectedNode + 1 < lane.nodeCount);
     bend.setEnabled (! capturing && selectedNode + 1 < lane.nodeCount);
     grid.setEnabled (! capturing);
@@ -453,7 +552,12 @@ void SequencerEditor::refreshStatus()
     play.setEnabled (! capturing);
     learn.setEnabled (! capturing);
     rebound.setEnabled (! capturing);
-    duration.setEnabled (! capturing);
+    duration.setEnabled (! capturing && lane.beatDivision == 0);
+    duration.setVisible (lane.beatDivision == 0);
+    durationLabel.setVisible (lane.beatDivision == 0);
+    beatDivision.setEnabled (! capturing);
+    bpm.setEnabled (! capturing);
+    hostClock.setEnabled (! capturing);
     pointTime.setEnabled (! capturing);
     pointLevel.setEnabled (! capturing);
     bool freeRoute = false;
@@ -688,6 +792,7 @@ void SequencerEditor::stopRecord()
             capturePoint (elapsed);
             rememberLane();
             lane.nodeCount = 0;
+            lane.beatDivision = 0;
             lane.curve = recordedCurve (elapsed);
             lane.seconds = std::max (MotionSequencer::minimumSeconds, static_cast<float> (elapsed));
             auto route = std::find_if (lane.routes.begin(), lane.routes.end(),
@@ -785,12 +890,21 @@ void SequencerEditor::resized()
     duration.setBounds (timing.reduced (3, 0));
     content.removeFromTop (5);
 
+    auto clockRow = content.removeFromTop (23);
+    beatDivision.setBounds (clockRow.removeFromLeft (113).reduced (2, 1));
+    hostClock.setBounds (clockRow.removeFromRight (100).reduced (2, 0));
+    bpm.setBounds (clockRow.reduced (4, 0));
+    content.removeFromTop (4);
+
     auto routing = content.removeFromBottom (57);
     if (segmentMode)
     {
         auto segmentRow = content.removeFromBottom (24);
-        grid.setBounds (segmentRow.removeFromLeft (96));
-        removeNode.setBounds (segmentRow.removeFromRight (70).reduced (2, 1));
+        grid.setBounds (segmentRow.removeFromLeft (82));
+        zoom.setBounds (segmentRow.removeFromLeft (62).reduced (2, 1));
+        copyShape.setBounds (segmentRow.removeFromLeft (52).reduced (2, 1));
+        pasteShape.setBounds (segmentRow.removeFromLeft (52).reduced (2, 1));
+        removeNode.setBounds (segmentRow.removeFromRight (60).reduced (2, 1));
         bend.setBounds (segmentRow.reduced (4, 0));
     }
     auto inspector = content.removeFromBottom (28);

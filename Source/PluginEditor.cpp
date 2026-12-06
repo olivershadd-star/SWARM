@@ -275,8 +275,10 @@ public:
             formatted = juce::String (value, 1) + " st";
         else if (key.startsWith ("density"))
             formatted = juce::String (value, 1) + " / 7";
-        else if (key == "lfoRate")
+        else if (key == "lfoRate" || key == "chorusRate")
             formatted = juce::String (value, 2) + " Hz";
+        else if (key == "reverbDecay")
+            formatted = juce::String (value, 2) + " s";
         else if (key == "delayTime")
             formatted = juce::String (value * 1000.0, 0) + " ms";
         else if (key == "cutoff")
@@ -417,7 +419,8 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
                           "LFO → Mix", "LFO → Onde", "LFO → Detune", "Forme LFO", "LFO par voix",
                           "Vélocité → Onde", "Molette → Filtre", "Centre", "Pulse %", "Centre", "Pulse %",
                           "Déclin", "Sustain", "Filtre par note", "Déclin timbre", "Env. filtre", "Type filtre", "Suivi clavier",
-                          "A Courbe", "A Pan", "A Niveau", "B Courbe", "B Pan", "B Niveau", "Profondeur 1", "Profondeur 2" };
+                          "A Courbe", "A Pan", "A Niveau", "B Courbe", "B Pan", "B Niveau",  "Profondeur 1", "Profondeur 2",
+                          "Chorus mix", "Chorus Hz", "Chorus prof.", "Reverb mix", "Reverb temps", "Amortissement" };
     static_assert (std::size (names) == SwarmProcessor::patchParameterIds.size());
     for (size_t i = 0; i < controls.size(); ++i)
     {
@@ -448,7 +451,7 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
 
     modulationTab.setComponentID ("show-modulation");
     effectsTab.setComponentID ("show-delay");
-    effectsTab.setButtonText (juce::String::fromUTF8 ("Délai stéréo"));
+    effectsTab.setButtonText ("Espace");
     modulationTab.onClick = [this] { selectLowerPanel (LowerPanel::modulation); };
     effectsTab.onClick = [this] { selectLowerPanel (LowerPanel::delay); };
     voicesTab.onClick = [this] { selectLowerPanel (LowerPanel::voices); };
@@ -719,7 +722,8 @@ void SwarmEditor::selectLowerPanel (LowerPanel selection)
         controls[i]->setVisible ((i >= 21 && i <= 23) ? selection == LowerPanel::delay : selection == LowerPanel::modulation);
     for (size_t i = 35; i < controls.size(); ++i)
     {
-        const auto view = i < 42 ? LowerPanel::voices : (i < 48 ? LowerPanel::spreads : LowerPanel::routing);
+        const auto view = i >= 50 ? LowerPanel::delay
+                        : (i < 42 ? LowerPanel::voices : (i < 48 ? LowerPanel::spreads : LowerPanel::routing));
         controls[i]->setVisible (selection == view);
     }
     for (size_t i = 0; i < routeSources.size(); ++i)
@@ -949,7 +953,11 @@ void SwarmEditor::resized()
     auto slots = sound;
     for (size_t i = 0; i < modulation.size(); ++i)
         controls[modulation[i]]->setBounds (slots.removeFromLeft (slots.getWidth() / static_cast<int> (modulation.size() - i)));
-    row (sound, 21, 3);
+    constexpr std::array<size_t, 9> effects {50, 51, 52, 21, 22, 23, 53, 54, 55};
+    auto fx = sound;
+    for (size_t i = 0; i < effects.size(); ++i)
+        controls[effects[i]]->setBounds (fx.removeFromLeft (
+            fx.getWidth() / static_cast<int> (effects.size() - i)));
     row (sound, 35, 7);
     row (sound, 42, 6);
     auto individual = sound.reduced (5, 1);

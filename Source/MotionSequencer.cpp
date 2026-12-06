@@ -73,6 +73,7 @@ void MotionSequencer::Snapshot::store (const Lane& lane, bool restart) noexcept
         depths[i].store (lane.routes[i].depth);
     }
     seconds.store (lane.seconds);
+    beatDivision.store (lane.beatDivision);
     recorded.store (lane.recorded);
     playing.store (lane.playing);
     if (restart)
@@ -91,6 +92,7 @@ bool MotionSequencer::Snapshot::tryLoad (Lane& destination, unsigned& lastRevisi
     for (size_t i = 0; i < routeCount; ++i)
         candidate.routes[i] = { fields[i].load(), depths[i].load() };
     candidate.seconds = seconds.load();
+    candidate.beatDivision = beatDivision.load();
     candidate.recorded = recorded.load();
     candidate.playing = playing.load();
     const auto newReset = reset.load();
@@ -158,6 +160,7 @@ unsigned MotionSequencer::setLane (size_t lane, Lane settings, bool restart)
 {
     bakeSegments (settings);
     settings.seconds = bounded (settings.seconds, minimumSeconds, maximumSeconds, 3.0f);
+    settings.beatDivision = std::clamp (settings.beatDivision, 0, static_cast<int> (beatLengths.size()));
     for (auto& point : settings.curve)
         point = bounded (point, 0.0f, 1.0f, 0.5f);
     if (! settings.recorded)
@@ -189,12 +192,15 @@ juce::ValueTree MotionSequencer::save() const
 {
     const std::lock_guard<std::mutex> guard (editMutex);
     juce::ValueTree state { "MotionSequencer" };
+    state.setProperty ("tempo", getTempo(), nullptr);
+    state.setProperty ("hostSync", followsHost(), nullptr);
     for (size_t i = 0; i < laneCount; ++i)
     {
         const auto& lane = lanes[i];
         juce::ValueTree child { "Lane" };
         child.setProperty ("index", static_cast<int> (i), nullptr);
         child.setProperty ("seconds", lane.seconds, nullptr);
+        child.setProperty ("beatDivision", lane.beatDivision, nullptr);
         child.setProperty ("playing", lane.playing, nullptr);
         child.setProperty ("recorded", lane.recorded, nullptr);
         std::array<unsigned char, 2 * (intervals + 1)> samples;
@@ -234,6 +240,8 @@ juce::ValueTree MotionSequencer::save() const
 
 void MotionSequencer::restore (const juce::ValueTree& state)
 {
+    setTempo (static_cast<float> (state.getProperty ("tempo", 120.0f)),
+              static_cast<bool> (state.getProperty ("hostSync", false)));
     auto restored = defaultLanes();
     for (const auto child : state)
     {
@@ -250,6 +258,7 @@ void MotionSequencer::restore (const juce::ValueTree& state)
 
         auto& lane = restored[static_cast<size_t> (index)];
         lane.seconds = static_cast<float> (child.getProperty ("seconds", 3.0f));
+        lane.beatDivision = static_cast<int> (child.getProperty ("beatDivision", 0));
         lane.playing = static_cast<bool> (child["playing"]);
         lane.recorded = static_cast<bool> (child["recorded"]);
         const auto* samples = static_cast<const unsigned char*> (data.getData());
@@ -293,8 +302,17 @@ void MotionSequencer::prepare (double newSampleRate) noexcept
     playedFields.store (0, std::memory_order_release);
 }
 
-bool MotionSequencer::beginBlock() noexcept
+void MotionSequencer::setTempo (float bpm, bool followHost) noexcept
 {
+    tempo.store (bounded (bpm, 30.0f, 300.0f, 120.0f), std::memory_order_relaxed);
+    hostSync.store (followHost, std::memory_order_relaxed);
+}
+
+bool MotionSequencer::beginBlock (const HostClock& host) noexcept
+{
+    const bool hostAvailable = followsHost() && std::isfinite (host.bpm) && host.bpm > 0.0;
+    const auto bpm = hostAvailable ? std::clamp (host.bpm, 1.0, 999.0) : static_cast<double> (getTempo());
+    const bool transport = hostAvailable && host.ppq.has_value() && std::isfinite (*host.ppq);
     bool changed = false;
     for (size_t i = 0; i < laneCount; ++i)
     {
@@ -302,13 +320,29 @@ bool MotionSequencer::beginBlock() noexcept
         const auto previousReset = lane.reset;
         if (snapshots[i].tryLoad (lane.settings, lane.revision, lane.reset))
         {
-            lane.phaseStep = 1.0 / (lane.settings.seconds * playbackSampleRate);
             if (lane.reset != previousReset || ! lane.settings.playing)
             {
                 lane.phase = 0.0;
                 phases[i].store (0.0f, std::memory_order_relaxed);
             }
             changed = true;
+        }
+        if (! lane.settings.playing)
+            continue;
+        if (lane.settings.beatDivision == 0)
+        {
+            lane.phaseStep = 1.0 / (lane.settings.seconds * playbackSampleRate);
+        }
+        else
+        {
+            const auto beats = beatLengths[static_cast<size_t> (lane.settings.beatDivision - 1)];
+            lane.phaseStep = bpm / (60.0 * beats * playbackSampleRate);
+            if (transport)
+            {
+                lane.phase = wrapPhase (*host.ppq / beats);
+                if (! host.playing)
+                    lane.phaseStep = 0.0;
+            }
         }
     }
     if (changed)

@@ -161,6 +161,32 @@ bool testFilterHeadroom()
     std::cout << "LFO filtered sweep: " << low << " .. " << high << " Hz\n";
     return low < 5000.0f && high > 16000.0f && high < 17990.0f;
 }
+bool testSpaceTail()
+{
+    const auto energyAfterImpulse = [] (float mix, float decay)
+    {
+        anks::SpaceEffects space;
+        space.prepare (48000.0f);
+        double energy = 0.0, stereo = 0.0;
+        for (int i = 0; i < 96000; ++i)
+        {
+            float left = i == 0 ? 1.0f : 0.0f, right = 0.0f;
+            space.processRoom (left, right, mix, decay, 0.43f);
+            if (i > 12000)
+            {
+                energy += left * left + right * right;
+                stereo += (left - right) * (left - right);
+            }
+        }
+        return std::array<double, 2> { energy, stereo };
+    };
+    const auto dry = energyAfterImpulse (0.0f, 3.0f);
+    const auto shortRoom = energyAfterImpulse (0.75f, 0.35f);
+    const auto longRoom = energyAfterImpulse (0.75f, 3.0f);
+    std::cout << "Room tail energy after 250 ms: " << shortRoom[0] << " -> " << longRoom[0] << '\n';
+    return dry[0] < 1e-12 && std::isfinite (longRoom[0]) && longRoom[0] > 0.001
+           && longRoom[0] > 10.0 * shortRoom[0] && longRoom[1] > 0.0001;
+}
 }
 
 int main()
@@ -169,5 +195,5 @@ int main()
     const bool voices = testPolyphony();
     const bool filter = testFilterHeadroom();
     std::cout << "Aliasing " << aliases << ", voice budget " << voices << ", cutoff headroom " << filter << '\n';
-    return aliases && voices && filter ? 0 : 1;
+    return aliases && voices && filter && testSpaceTail() ? 0 : 1;
 }
