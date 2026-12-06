@@ -26,13 +26,17 @@ void tile (juce::Graphics& g, juce::Rectangle<int> box, juce::Colour fill)
 }
 
 void spectrum (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour colour,
-               float detune, float width, float density, float tune, float center, float spread, bool mirrored)
+               float detune, float width, float density, float tune, float center, float spread, bool mirrored,
+               const anks::OscillatorBank& edits)
 {
     g.setColour (background.withAlpha (0.75f));
     g.fillRoundedRectangle (area.toFloat(), 8.0f);
     const auto data = area.reduced (14, 10).toFloat();
+    float range = std::max (90.0f, std::abs (tune) * 2.0f + detune);
+    for (const auto& edit : edits)
+        range = std::max (range, std::abs (edit.semitones) * 100.0f + detune);
     const auto mid = data.getCentreX() + data.getWidth() * tune / 96.0f;
-    const auto span = data.getWidth() * detune / 180.0f;
+    const auto scale = data.getWidth() * 0.43f / range;
     const auto baseline = data.getCentreY();
     g.setColour (colour.withAlpha (0.22f));
     g.drawHorizontalLine (juce::roundToInt (baseline), data.getX(), data.getRight());
@@ -41,10 +45,13 @@ void spectrum (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour colour
     for (int i = -3; i <= 3; ++i)
     {
         const auto pos = static_cast<float> (i) / 3.0f;
-        const auto x = mid + span * (pos + spread * pos * (1.0f - std::abs (pos)));
-        const auto y = baseline - (mirrored ? -1.0f : 1.0f) * pos * width * data.getHeight() * 0.42f;
+        const auto& edit = edits[static_cast<size_t> (i + 3)];
+        const auto cents = detune * (pos + spread * pos * (1.0f - std::abs (pos))) + 100.0f * edit.semitones;
+        const auto x = std::clamp (mid + scale * cents, data.getX(), data.getRight());
+        const auto pan = std::clamp ((mirrored ? -1.0f : 1.0f) * pos * width * 0.9f + edit.pan, -1.0f, 1.0f);
+        const auto y = baseline - pan * data.getHeight() * 0.45f;
         const auto gain = i == 0 ? middleGain : sideGain * anks::clamp01 ((density + 1.0f) * 0.5f - static_cast<float> (std::abs (i)));
-        const auto weight = gain / std::max (middleGain, sideGain);
+        const auto weight = std::min (1.0f, gain * edit.gain / std::max (middleGain, sideGain));
         const auto radius = 2.0f + 4.0f * std::sqrt (weight);
         g.setColour (colour.withAlpha (weight));
         g.fillEllipse (x - radius, y - radius, 2.0f * radius, 2.0f * radius);
@@ -447,12 +454,27 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
     voicesTab.onClick = [this] { selectLowerPanel (LowerPanel::voices); };
     spreadsTab.onClick = [this] { selectLowerPanel (LowerPanel::spreads); };
     routesTab.onClick = [this] { selectLowerPanel (LowerPanel::routing); };
-    for (auto* tab : { &modulationTab, &effectsTab, &voicesTab, &spreadsTab, &routesTab })
+    oscillatorsTab.setComponentID ("show-oscillators");
+    oscillatorsTab.onClick = [this] { selectLowerPanel (LowerPanel::oscillators); };
+    for (auto* tab : { &modulationTab, &effectsTab, &voicesTab, &spreadsTab, &routesTab, &oscillatorsTab })
         addAndMakeVisible (*tab);
 
     presetMenu.setComponentID ("factory-preset");
     presetMenu.setTextWhenNothingSelected ("Presets");
-    presetMenu.addItemList (SwarmProcessor::factoryPresetNames(), 1);
+    const auto programs = SwarmProcessor::factoryPresetNames();
+    presetMenu.addItem (programs[0], 1);
+    const auto family = [&] (const char* title, std::array<int, 4> items)
+    {
+        presetMenu.addSectionHeading (title);
+        for (const int index : items)
+            presetMenu.addItem (programs[index], index + 1);
+    };
+    family ("Basses", { 1, 7, 8, 9 });
+    family ("Leads", { 4, 10, 11, 12 });
+    family ("Plucks", { 3, 13, 14, 15 });
+    family ("Nappes", { 2, 16, 17, 18 });
+    family ("Accords", { 6, 19, 20, 21 });
+    family ("Mouvements", { 5, 22, 23, 24 });
     presetMenu.onChange = [this] { processor.loadFactoryPreset (presetMenu.getSelectedId() - 1); timerCallback(); };
     openPreset.onClick = [this] { choosePresetFile (false); };
     savePreset.onClick = [this] { choosePresetFile (true); };
@@ -472,6 +494,48 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
         targetLinks[i] = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
             p.parameters, "voiceTarget" + n, routeTargets[i]);
     }
+    oscillatorBank.setComponentID ("osc-bank");
+    oscillatorBank.addItemList ({ "Essaim A", "Essaim B" }, 1);
+    oscillatorBank.setSelectedId (1, juce::dontSendNotification);
+    oscillatorSlot.setComponentID ("osc-slot");
+    for (int i = 1; i <= anks::oscillatorsPerSwarm; ++i)
+        oscillatorSlot.addItem (i == 4 ? "4 - Centre" : "Oscillateur " + juce::String (i), i);
+    oscillatorSlot.setSelectedId (4, juce::dontSendNotification);
+    oscillatorBank.onChange = [this] { refreshOscillatorEditor(); };
+    oscillatorSlot.onChange = [this] { refreshOscillatorEditor(); };
+    addChildComponent (oscillatorBank);
+    addChildComponent (oscillatorSlot);
+    addChildComponent (resetOscillator);
+    resetOscillator.onClick = [this]
+    {
+        processor.setOscillator (static_cast<size_t> (oscillatorBank.getSelectedId() - 1),
+                                 static_cast<size_t> (oscillatorSlot.getSelectedId() - 1), {});
+        refreshOscillatorEditor();
+        timerCallback();
+    };
+    constexpr const char* editIds[] { "osc-pitch", "osc-pan", "osc-gain" };
+    constexpr const char* suffixes[] { " st", " % pan", " % niveau" };
+    for (size_t i = 0; i < oscillatorFields.size(); ++i)
+    {
+        auto& control = oscillatorFields[i];
+        control.setComponentID (editIds[i]);
+        control.setSliderStyle (juce::Slider::LinearHorizontal);
+        control.setTextBoxStyle (juce::Slider::TextBoxRight, false, 84, 23);
+        control.setTextValueSuffix (suffixes[i]);
+        control.setRange (i == 0 ? -24.0 : (i == 1 ? -100.0 : 0.0), i == 0 ? 24.0 : (i == 1 ? 100.0 : 200.0), 0.1);
+        control.setDoubleClickReturnValue (true, i == 2 ? 100.0 : 0.0);
+        control.onValueChange = [this]
+        {
+            processor.setOscillator (static_cast<size_t> (oscillatorBank.getSelectedId() - 1),
+                                     static_cast<size_t> (oscillatorSlot.getSelectedId() - 1),
+                                     { static_cast<float> (oscillatorFields[0].getValue()),
+                                       static_cast<float> (oscillatorFields[1].getValue() / 100.0),
+                                       static_cast<float> (oscillatorFields[2].getValue() / 100.0) });
+            timerCallback();
+        };
+        addChildComponent (control);
+    }
+    refreshOscillatorEditor();
     selectLowerPanel (LowerPanel::modulation);
 
     pad = std::make_unique<MorphPad> (p);
@@ -621,6 +685,19 @@ void SwarmEditor::choosePresetFile (bool save)
     });
 }
 
+void SwarmEditor::refreshOscillatorEditor()
+{
+    const auto bank = static_cast<size_t> (oscillatorBank.getSelectedId() - 1);
+    const auto slot = static_cast<size_t> (oscillatorSlot.getSelectedId() - 1);
+    if (bank >= 2 || slot >= anks::oscillatorsPerSwarm)
+        return;
+    const auto edit = processor.getOscillatorLayout()[bank][slot];
+    const std::array<float, 3> values { edit.semitones, edit.pan * 100.0f, edit.gain * 100.0f };
+    for (size_t i = 0; i < values.size(); ++i)
+        if (! oscillatorFields[i].isMouseButtonDown())
+            oscillatorFields[i].setValue (values[i], juce::dontSendNotification);
+}
+
 void SwarmEditor::selectLowerPanel (LowerPanel selection)
 {
     lowerPanel = selection;
@@ -629,6 +706,15 @@ void SwarmEditor::selectLowerPanel (LowerPanel selection)
     voicesTab.setToggleState (selection == LowerPanel::voices, juce::dontSendNotification);
     spreadsTab.setToggleState (selection == LowerPanel::spreads, juce::dontSendNotification);
     routesTab.setToggleState (selection == LowerPanel::routing, juce::dontSendNotification);
+    const bool oscillators = selection == LowerPanel::oscillators;
+    oscillatorsTab.setToggleState (oscillators, juce::dontSendNotification);
+    oscillatorBank.setVisible (oscillators);
+    oscillatorSlot.setVisible (oscillators);
+    resetOscillator.setVisible (oscillators);
+    for (auto& control : oscillatorFields)
+        control.setVisible (oscillators);
+    if (oscillators)
+        refreshOscillatorEditor();
     for (size_t i = 19; i < 31; ++i)
         controls[i]->setVisible ((i >= 21 && i <= 23) ? selection == LowerPanel::delay : selection == LowerPanel::modulation);
     for (size_t i = 35; i < controls.size(); ++i)
@@ -668,6 +754,21 @@ void SwarmEditor::timerCallback()
     viewingMorph = processor.parameters.getRawParameterValue ("morphOn")->load() >= 0.5f;
     if (! viewingMorph)
         editingCorner = false;
+    const auto layout = processor.getOscillatorLayout();
+    for (size_t bank = 0; bank < layout.size(); ++bank)
+        for (size_t slot = 0; slot < layout[bank].size(); ++slot)
+        {
+            const auto& before = displayedOscillators[bank][slot];
+            const auto& after = layout[bank][slot];
+            if (before.semitones != after.semitones || before.pan != after.pan || before.gain != after.gain)
+            {
+                repaint ((bank == 0 ? bankA : bankB).reduced (16, 0).withTrimmedTop (55).withTrimmedBottom (188));
+                break;
+            }
+        }
+    displayedOscillators = layout;
+    if (lowerPanel == LowerPanel::oscillators)
+        refreshOscillatorEditor();
     const auto previous = displayedPatch;
     const auto base = processor.getEffectivePatch();
     displayedPatch = base;
@@ -768,8 +869,8 @@ void SwarmEditor::paint (juce::Graphics& g)
     auto b = bankB.reduced (16, 0).withTrimmedTop (55).withTrimmedBottom (188);
     waveform (g, a.removeFromBottom (a.getHeight() / 3), pink, p.shapeA, p.pulseA);
     waveform (g, b.removeFromBottom (b.getHeight() / 3), lime, p.shapeB, p.pulseB);
-    spectrum (g, a.withTrimmedBottom (4), pink, p.detuneA, p.widthA, p.densityA, p.tuneA, p.centerA, p.spreadA, false);
-    spectrum (g, b.withTrimmedBottom (4), lime, p.detuneB, p.widthB, p.densityB, p.tuneB, p.centerB, p.spreadB, true);
+    spectrum (g, a.withTrimmedBottom (4), pink, p.detuneA, p.widthA, p.densityA, p.tuneA, p.centerA, p.spreadA, false, displayedOscillators[0]);
+    spectrum (g, b.withTrimmedBottom (4), lime, p.detuneB, p.widthB, p.densityB, p.tuneB, p.centerB, p.spreadB, true, displayedOscillators[1]);
 }
 
 void SwarmEditor::resized()
@@ -842,6 +943,7 @@ void SwarmEditor::resized()
     voicesTab.setBounds (tabs.removeFromLeft (100).reduced (2, 1));
     spreadsTab.setBounds (tabs.removeFromLeft (100).reduced (2, 1));
     routesTab.setBounds (tabs.removeFromLeft (100).reduced (2, 1));
+    oscillatorsTab.setBounds (tabs.removeFromLeft (108).reduced (2, 1));
     cutoffReadout = tabs.withTrimmedLeft (12);
     constexpr std::array<size_t, 9> modulation {19, 20, 24, 25, 26, 27, 28, 29, 30};
     auto slots = sound;
@@ -850,6 +952,14 @@ void SwarmEditor::resized()
     row (sound, 21, 3);
     row (sound, 35, 7);
     row (sound, 42, 6);
+    auto individual = sound.reduced (5, 1);
+    auto pick = individual.removeFromLeft (178).reduced (4, 1);
+    oscillatorBank.setBounds (pick.removeFromTop (23));
+    oscillatorSlot.setBounds (pick.removeFromTop (23));
+    resetOscillator.setBounds (pick);
+    for (size_t i = 0; i < oscillatorFields.size(); ++i)
+        oscillatorFields[i].setBounds (individual.removeFromTop (
+            individual.getHeight() / static_cast<int> (oscillatorFields.size() - i)).reduced (2, 0));
     auto routing = sound;
     for (size_t i = 0; i < routeSources.size(); ++i)
     {

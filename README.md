@@ -1,4 +1,4 @@
-# ANKS LABS — SWARM / 01 (version v0.10.0)
+# ANKS LABS — SWARM / 01 (version v0.11.0)
 
 Un **synthétiseur ANKS Labs** à deux essaims de dents de scie et morphing XY. Les banques rose et verte encadrent le pad central, dans l’esprit de l’organisation de Native Instruments Super*Saw.
 
@@ -94,9 +94,13 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
 - **Voix** ajoute Déclin et Sustain à l’enveloppe de volume. Dosez **Filtre par note** pour passer du filtre partagé à un filtre par note. Type filtre traverse LP, BP et HP. Suivi clavier, Env. filtre et Déclin timbre façonnent chaque note.
 - **Essaims** ajuste la courbe de dispersion des oscillateurs et la part de mouvement envoyée au panoramique et au niveau, banque par banque. Les trims à zéro rappellent le mouvement lié des versions précédentes.
 - **Routage** propose deux liens par note. Choisissez une source, une destination et une profondeur signée. Pour une destination filtre par note, augmentez **Filtre par note** dans l’onglet Voix.
-- **Presets** propose Init et six sons originaux. **Ouvrir** et **Sauver** manipulent des fichiers `.swarm` avec leurs scènes et courbes. Choisir un preset d’usine recharge les quatre coins et les pistes. Les réglages de polyphonie et de qualité restent accessibles dans l’en-tête.
+- **Oscillateurs** donne accès aux 7 oscillateurs de chaque banque. Accord individuel de -24 à +24 demi-tons, panoramique relatif et niveau de 0 à 200 %. Ces réglages sont communs aux quatre coins du Morpher et sauvegardés dans le preset.
+- **Presets** propose Init et 24 sons originaux classés en six familles. **Ouvrir** et **Sauver** manipulent des fichiers `.swarm` avec leurs scènes et courbes. Choisir un preset d’usine recharge les quatre coins et les pistes. Les réglages de polyphonie et de qualité restent accessibles dans l’en-tête.
 
 ## Séquenceur interne
+
+**Segments** ouvre l’édition de points. Clique dans le graphe pour ajouter un point, puis déplace-le. La courbure agit sur le segment suivant. La grille facultative divise le cycle en 16 et **Retirer** supprime le point sélectionné. La première édition en segments échantillonne la courbe existante. **Annuler** restaure le dernier état de la piste, y compris après REC. Le dessin libre reste disponible en désactivant Segments.
+
 
 1. Ouvrez **Séquenceur** dans l’en-tête. Sur la piste 1, **Lecture** fait jouer
    l’exemple avec trois grandes montées, trois descentes et un petit rebond

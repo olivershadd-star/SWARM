@@ -1,6 +1,6 @@
 # SWARM / 01 — dossier technique / passation Codex
 
-Version 0.10.0.
+Version 0.11.0.
 
 ## Intention artistique
 
@@ -50,6 +50,12 @@ Filtre par note sélectionne le filtre stéréo commun. Aux positions
 intermédiaires, le mix croise ces deux trajets. Les types des connexions
 sont des choix du patch et les profondeurs suivent les quatre scènes.
 Une valeur de Sustain égale à 100 % préserve la tenue des anciens sons.
+
+Chaque oscillateur peut avoir un intervalle, un décalage stéréo et un
+niveau propres. L'intervalle est converti en rapport de fréquence au
+bloc audio. Les changements sont lissés pendant le jeu. Le dessin par
+segments conserve jusqu'à 32 points par piste et reconstruit la même
+table de 2 049 valeurs que celle utilisée pour le dessin libre et REC.
 
 ## Séquenceur de modulation
 

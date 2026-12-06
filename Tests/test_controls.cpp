@@ -1,6 +1,7 @@
 #include "../Source/PluginProcessor.h"
 #include <cmath>
 #include <iostream>
+#include <numeric>
 #include <vector>
 
 namespace
@@ -114,8 +115,15 @@ bool checkFactorySounds()
     auto processor = std::make_unique<SwarmProcessor>();
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
     auto* menu = findControl<juce::ComboBox> (*editor, "factory-preset");
-    if (menu == nullptr || menu->getNumItems() < 7)
+    if (menu == nullptr || menu->getNumItems() != 25)
         return false;
+    for (int id = 2; id <= 25; ++id)
+    {
+        menu->setSelectedId (id, juce::sendNotificationSync);
+        const auto audio = render (*processor);
+        if (! std::isfinite (rms (audio)) || rms (audio) < 0.001)
+            return false;
+    }
     menu->setSelectedId (2, juce::sendNotificationSync);
     const auto bass = render (*processor);
     menu->setSelectedId (4, juce::sendNotificationSync);
@@ -127,6 +135,38 @@ bool checkFactorySounds()
     const auto lane = processor->motion.getLane (0, revision);
     return audible && processor->getEffectivePatch().voiceFilter > 0.99f
            && lane.playing && lane.routes[0].field >= 0;
+}
+
+bool checkOscillatorEditor()
+{
+    auto processor = std::make_unique<SwarmProcessor>();
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
+    auto* view = findControl<juce::TextButton> (*editor, "show-oscillators");
+    auto* pitch = findControl (*editor, "osc-pitch");
+    auto* pan = findControl (*editor, "osc-pan");
+    auto* gain = findControl (*editor, "osc-gain");
+    if (view == nullptr || pitch == nullptr || pan == nullptr || gain == nullptr)
+        return false;
+    view->onClick();
+    setParameter (*processor, "mix", 0.0f);
+    setParameter (*processor, "densityA", 1.0f);
+    const auto baseline = render (*processor);
+    pitch->setValue (7.0, juce::sendNotificationSync);
+    pan->setValue (60.0, juce::sendNotificationSync);
+    gain->setValue (33.0, juce::sendNotificationSync);
+    const auto changed = render (*processor);
+    juce::MemoryBlock state;
+    processor->getStateInformation (state);
+    auto reopened = std::make_unique<SwarmProcessor>();
+    reopened->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    const auto settings = reopened->getOscillatorLayout();
+    const auto played = render (*reopened);
+    return pitch->isVisible() && rms (baseline, &changed) / rms (baseline) > 0.3
+           && std::abs (settings[0][3].semitones - 7.0f) < 0.001f
+           && std::abs (settings[0][3].pan - 0.6f) < 0.001f
+           && std::abs (settings[0][3].gain - 0.33f) < 0.001f
+           && std::abs (settings[1][3].gain - 1.0f) < 0.001f
+           && rms (played, &changed) < 0.0001;
 }
 
 bool checkMotionSequencer()
@@ -196,6 +236,30 @@ bool checkMotionSequencer()
     passed = passed && difference > 0.2 && std::abs (processor.getEffectivePatch().mix - 0.56f) < 0.0001f;
     play->onClick();
 
+    auto* segments = findControl<juce::TextButton> (*editor, "seq-segments");
+    auto* undo = findControl<juce::TextButton> (*editor, "seq-undo");
+    auto* bend = findControl (*editor, "seq-bend");
+    if (segments == nullptr || undo == nullptr || bend == nullptr)
+        return false;
+    segments->onClick();
+    const juce::Point<float> nodePick { curve->getWidth() * 0.37f, curve->getHeight() * 0.42f };
+    curve->mouseDown (mouse (nodePick, false));
+    curve->mouseUp (mouse (nodePick, false));
+    const auto straight = processor.motion.getLane (0, revision);
+    bend->setValue (90.0, juce::sendNotificationSync);
+    const auto bent = processor.motion.getLane (0, revision);
+    const auto changedNode = std::find_if (bent.nodes.begin(), bent.nodes.end(),
+                                           [] (const auto& node) { return node.bend > 0.85f; });
+    passed = passed && bent.nodeCount >= 17 && changedNode != bent.nodes.end()
+             && std::inner_product (straight.curve.begin(), straight.curve.end(), bent.curve.begin(), 0.0f,
+                                    std::plus<float>(), [] (float a, float b) { return std::abs (a - b); }) > 0.1f;
+    undo->onClick();
+    const auto undone = processor.motion.getLane (0, revision);
+    passed = passed && undone.curve == straight.curve;
+    bend->setValue (80.0, juce::sendNotificationSync);
+    const auto savedSegments = processor.motion.getLane (0, revision);
+    segments->onClick();
+
     secondTrack->onClick();
     record->onClick();
     {
@@ -218,6 +282,11 @@ bool checkMotionSequencer()
     SwarmProcessor reopened;
     reopened.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     const auto reloaded = reopened.motion.getLane (1, revision);
+    const auto loadedSegments = reopened.motion.getLane (0, revision);
+    passed = passed && loadedSegments.nodeCount == savedSegments.nodeCount
+             && std::abs (loadedSegments.nodes[0].bend - 0.80f) < 0.001f
+             && std::abs (MotionSequencer::evaluate (loadedSegments.curve, 0.025)
+                         - MotionSequencer::evaluate (savedSegments.curve, 0.025)) < 0.0001f;
     const auto recorded = render (reopened);
     play->onClick();
     const auto stopped = render (processor);
@@ -236,7 +305,7 @@ bool checkMotionSequencer()
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI juce;
-    bool passed = checkMotionSequencer() && checkFactorySounds();
+    bool passed = checkMotionSequencer() && checkFactorySounds() && checkOscillatorEditor();
     for (const auto* id : SwarmProcessor::patchParameterIds)
     {
         passed = checkControl (id) && passed;

@@ -23,9 +23,14 @@ public:
         float depth = 0.5f;
     };
 
+    struct Node { float time = 0.0f, level = 0.5f, bend = 0.0f; };
+    static constexpr size_t maxNodes = 32;
+
     struct Lane
     {
         Curve curve {};
+        std::array<Node, maxNodes> nodes {};
+        size_t nodeCount = 0;
         std::array<Route, routeCount> routes {};
         float seconds = 3.0f;
         bool playing = false;
@@ -34,6 +39,7 @@ public:
 
     explicit MotionSequencer (const ParameterIds&);
     static Curve reboundCurve() noexcept;
+    static void bakeSegments (Lane&) noexcept;
     static float evaluate (const Curve&, double phase) noexcept;
     static FieldMask fieldBit (size_t field) noexcept { return FieldMask { 1 } << field; }
 

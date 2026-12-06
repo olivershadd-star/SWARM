@@ -95,7 +95,17 @@ public:
             g.setColour (bright.withAlpha (0.65f));
             g.drawVerticalLine (head, bounds.getY(), bounds.getBottom());
         }
-        if (! capturing)
+        if (! capturing && editor.segmentMode)
+        {
+            for (size_t i = 0; i < editor.lane.nodeCount; ++i)
+            {
+                const auto& node = editor.lane.nodes[i];
+                const auto point = pointFor (static_cast<size_t> (std::lround (node.time * intervals)), node.level);
+                g.setColour (i == editor.selectedNode ? bright : accent);
+                g.fillEllipse (point.x - 4.0f, point.y - 4.0f, 8.0f, 8.0f);
+            }
+        }
+        else if (! capturing)
         {
             const auto index = editor.selectedPoint;
             const auto point = pointFor (index, curve[index]);
@@ -109,6 +119,25 @@ public:
         if (editor.armed || editor.recordingField >= 0 || ! area().contains (event.position))
             return;
         dragging = true;
+        if (editor.segmentMode)
+        {
+            int hit = -1;
+            float best = 11.0f;
+            for (size_t i = 0; i < editor.lane.nodeCount; ++i)
+            {
+                const auto& node = editor.lane.nodes[i];
+                const auto point = pointFor (static_cast<size_t> (std::lround (node.time * intervals)), node.level);
+                const auto distance = point.getDistanceFrom (event.position);
+                if (distance < best)
+                {
+                    best = distance;
+                    hit = static_cast<int> (i);
+                }
+            }
+            editor.beginNodeEdit (indexAt (event.position.x), valueAt (event.position.y), hit);
+            return;
+        }
+        editor.rememberLane();
         previous = indexAt (event.position.x);
         previousY = event.position.y;
         previousValue = editor.lane.curve[previous];
@@ -129,6 +158,11 @@ public:
         if (! dragging)
             return;
         const auto next = indexAt (event.position.x);
+        if (editor.segmentMode)
+        {
+            editor.moveNode (next, valueAt (event.position.y));
+            return;
+        }
         const auto value = event.mods.isShiftDown()
             ? std::clamp (previousValue - (event.position.y - previousY) / (6.0f * area().getHeight()), 0.0f, 1.0f)
             : valueAt (event.position.y);
@@ -197,7 +231,7 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
             stopRecord();
             learning = false;
             selectedLane = i;
-            selectedPoint = 0;
+            selectedPoint = selectedNode = 0;
             readLane();
         };
         addAndMakeVisible (lanes[i]);
@@ -216,6 +250,8 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     rebound.setTooltip (juce::String::fromUTF8 ("Remplace la courbe par trois montées avec rebond"));
     rebound.onClick = [this]
     {
+        rememberLane();
+        lane.nodeCount = 0;
         lane.curve = MotionSequencer::reboundCurve();
         lane.recorded = false;
         writeLane (true);
@@ -228,7 +264,41 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
         learning = ! learning;
         refreshStatus();
     };
-    for (auto* button : { &play, &record, &rebound, &learn })
+    segments.setComponentID ("seq-segments");
+    segments.setTooltip ("Ajoute et deplace des points. La courbure s'applique au segment suivant.");
+    segments.onClick = [this]
+    {
+        segmentMode = ! segmentMode;
+        refreshControls();
+        resized();
+    };
+    undo.setComponentID ("seq-undo");
+    undo.onClick = [this]
+    {
+        if (auto& previous = undoLanes[selectedLane]; previous.has_value())
+        {
+            lane = *previous;
+            previous.reset();
+            selectedNode = 0;
+            writeLane();
+            refreshControls();
+        }
+    };
+    removeNode.onClick = [this]
+    {
+        if (selectedNode == 0 || selectedNode + 1 >= lane.nodeCount)
+            return;
+        rememberLane();
+        for (auto i = selectedNode; i + 1 < lane.nodeCount; ++i)
+            lane.nodes[i] = lane.nodes[i + 1];
+        --lane.nodeCount;
+        --selectedNode;
+        MotionSequencer::bakeSegments (lane);
+        writeLane();
+        refreshControls();
+    };
+    addChildComponent (grid);
+    for (auto* button : { &play, &record, &rebound, &learn, &segments, &undo, &removeNode })
         addAndMakeVisible (*button);
 
     const auto setupLabel = [this] (juce::Label& label, const char* name)
@@ -267,15 +337,40 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     pointTime.setTooltip ("Choisir un point sur l'axe du temps");
     pointTime.onValueChange = [this]
     {
-        selectPoint (static_cast<size_t> (juce::roundToInt (pointTime.getValue() * intervals / 100.0)));
-        plot->repaint();
+        const auto index = static_cast<size_t> (juce::roundToInt (pointTime.getValue() * intervals / 100.0));
+        if (segmentMode && lane.nodeCount > 0)
+        {
+            rememberLane();
+            moveNode (index, lane.nodes[selectedNode].level);
+        }
+        else
+        {
+            selectPoint (index);
+            plot->repaint();
+        }
     };
     setupSlider (pointLevel, "seq-value", " %", 2, 65);
     pointLevel.setRange (0.0, 100.0, 0.01);
     pointLevel.onValueChange = [this]
     {
         const auto level = static_cast<float> (pointLevel.getValue() / 100.0);
-        stroke (selectedPoint, level, selectedPoint, level);
+        rememberLane();
+        if (segmentMode && lane.nodeCount > 0)
+            moveNode (static_cast<size_t> (std::lround (lane.nodes[selectedNode].time * intervals)), level);
+        else
+            stroke (selectedPoint, level, selectedPoint, level);
+    };
+    setupSlider (bend, "seq-bend", " % courbe", 0, 100);
+    bend.setRange (-100.0, 100.0, 1.0);
+    bend.onValueChange = [this]
+    {
+        if (selectedNode + 1 >= lane.nodeCount)
+            return;
+        rememberLane();
+        lane.nodes[selectedNode].bend = static_cast<float> (bend.getValue() / 100.0);
+        MotionSequencer::bakeSegments (lane);
+        writeLane();
+        plot->setCurve (lane.curve);
     };
     for (size_t i = 0; i < targets.size(); ++i)
     {
@@ -331,7 +426,10 @@ void SequencerEditor::refreshControls()
         targets[i].setSelectedId (lane.routes[i].field + 2, juce::dontSendNotification);
         depths[i].setValue (lane.routes[i].depth * 100.0, juce::dontSendNotification);
     }
-    selectPoint (selectedPoint);
+    if (segmentMode && lane.nodeCount > 0)
+        selectNode (std::min (selectedNode, lane.nodeCount - 1));
+    else
+        selectPoint (selectedPoint);
     plot->setCurve (lane.curve);
     refreshStatus();
 }
@@ -339,6 +437,15 @@ void SequencerEditor::refreshControls()
 void SequencerEditor::refreshStatus()
 {
     const bool capturing = armed || recordingField >= 0;
+    segments.setToggleState (segmentMode, juce::dontSendNotification);
+    segments.setEnabled (! capturing);
+    undo.setEnabled (! capturing && undoLanes[selectedLane].has_value());
+    removeNode.setVisible (segmentMode);
+    grid.setVisible (segmentMode);
+    bend.setVisible (segmentMode);
+    removeNode.setEnabled (! capturing && selectedNode > 0 && selectedNode + 1 < lane.nodeCount);
+    bend.setEnabled (! capturing && selectedNode + 1 < lane.nodeCount);
+    grid.setEnabled (! capturing);
     play.setButtonText (lane.playing ? "Stop" : "Lecture");
     play.setToggleState (lane.playing, juce::dontSendNotification);
     record.setToggleState (capturing, juce::dontSendNotification);
@@ -391,8 +498,90 @@ void SequencerEditor::selectPoint (size_t index)
     pointLevel.setValue (100.0 * lane.curve[index], juce::dontSendNotification);
 }
 
+void SequencerEditor::rememberLane()
+{
+    undoLanes[selectedLane] = lane;
+    undo.setEnabled (true);
+}
+
+void SequencerEditor::selectNode (size_t node)
+{
+    selectedNode = node;
+    const auto& point = lane.nodes[node];
+    pointTime.setValue (100.0 * point.time, juce::dontSendNotification);
+    pointLevel.setValue (100.0 * point.level, juce::dontSendNotification);
+    bend.setValue (100.0 * point.bend, juce::dontSendNotification);
+    refreshStatus();
+}
+
+void SequencerEditor::beginNodeEdit (size_t index, float level, int hit)
+{
+    rememberLane();
+    if (hit >= 0)
+    {
+        selectNode (static_cast<size_t> (hit));
+        plot->repaint();
+        return;
+    }
+    if (lane.nodeCount == 0)
+    {
+        // Start from the current contour. The previous freehand take is available through Undo.
+        lane.nodeCount = 17;
+        for (size_t i = 0; i < lane.nodeCount; ++i)
+        {
+            const auto time = static_cast<float> (i) / 16.0f;
+            lane.nodes[i] = { time, MotionSequencer::evaluate (lane.curve, time), 0.0f };
+        }
+    }
+    if (grid.getToggleState())
+        index = std::min (intervals, ((index + intervals / 32) / (intervals / 16)) * (intervals / 16));
+    const auto time = static_cast<float> (index) / static_cast<float> (intervals);
+    const auto first = lane.nodes.begin();
+    const auto last = first + static_cast<std::ptrdiff_t> (lane.nodeCount);
+    const auto next = std::lower_bound (first, last, time, [] (const auto& node, float at) { return node.time < at; });
+    selectedNode = static_cast<size_t> (next - first);
+    if (next != last && std::abs (next->time - time) < 0.5f / static_cast<float> (intervals))
+    {
+        moveNode (index, level);
+    }
+    else if (lane.nodeCount < MotionSequencer::maxNodes)
+    {
+        std::move_backward (next, last, last + 1);
+        *next = { time, level, 0.0f };
+        ++lane.nodeCount;
+        moveNode (index, level);
+    }
+    else
+    {
+        selectNode (std::min (selectedNode, lane.nodeCount - 1));
+    }
+}
+
+void SequencerEditor::moveNode (size_t index, float level)
+{
+    if (lane.nodeCount < 2 || selectedNode >= lane.nodeCount)
+        return;
+    if (grid.getToggleState())
+        index = std::min (intervals, ((index + intervals / 32) / (intervals / 16)) * (intervals / 16));
+    auto& node = lane.nodes[selectedNode];
+    node.level = std::clamp (level, 0.0f, 1.0f);
+    if (selectedNode > 0 && selectedNode + 1 < lane.nodeCount)
+    {
+        constexpr float spacing = 0.5f / static_cast<float> (intervals);
+        node.time = std::clamp (static_cast<float> (index) / static_cast<float> (intervals),
+                                lane.nodes[selectedNode - 1].time + spacing,
+                                lane.nodes[selectedNode + 1].time - spacing);
+    }
+    if (! lane.recorded && selectedNode + 1 == lane.nodeCount)
+        lane.nodes[0].level = node.level;
+    MotionSequencer::bakeSegments (lane);
+    writeLane();
+    refreshControls();
+}
+
 void SequencerEditor::stroke (size_t from, float start, size_t to, float end)
 {
+    lane.nodeCount = 0;
     if (from != to)
     {
         const auto first = std::min (from, to);
@@ -497,6 +686,8 @@ void SequencerEditor::stopRecord()
         {
             const auto elapsed = std::min (static_cast<double> (MotionSequencer::maximumSeconds), recordingTime());
             capturePoint (elapsed);
+            rememberLane();
+            lane.nodeCount = 0;
             lane.curve = recordedCurve (elapsed);
             lane.seconds = std::max (MotionSequencer::minimumSeconds, static_cast<float> (elapsed));
             auto route = std::find_if (lane.routes.begin(), lane.routes.end(),
@@ -582,7 +773,9 @@ void SequencerEditor::resized()
     for (auto& tab : lanes)
         tab.setBounds (transport.removeFromLeft (64).reduced (2, 1));
     record.setBounds (transport.removeFromRight (53).reduced (2, 1));
-    play.setBounds (transport.removeFromRight (72).reduced (2, 1));
+    play.setBounds (transport.removeFromRight (66).reduced (2, 1));
+    segments.setBounds (transport.removeFromLeft (68).reduced (2, 1));
+    undo.setBounds (transport.removeFromLeft (60).reduced (2, 1));
 
     content.removeFromTop (4);
     auto timing = content.removeFromTop (26);
@@ -593,6 +786,13 @@ void SequencerEditor::resized()
     content.removeFromTop (5);
 
     auto routing = content.removeFromBottom (57);
+    if (segmentMode)
+    {
+        auto segmentRow = content.removeFromBottom (24);
+        grid.setBounds (segmentRow.removeFromLeft (96));
+        removeNode.setBounds (segmentRow.removeFromRight (70).reduced (2, 1));
+        bend.setBounds (segmentRow.reduced (4, 0));
+    }
     auto inspector = content.removeFromBottom (28);
     pointTimeLabel.setBounds (inspector.removeFromLeft (41));
     pointTime.setBounds (inspector.removeFromLeft (88));

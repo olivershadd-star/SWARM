@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include <optional>
 
 class SequencerEditor final : public juce::Component, private juce::Timer
 {
@@ -25,6 +26,10 @@ private:
     void stroke (size_t from, float start, size_t to, float end);
     void selectPoint (size_t point);
     void setRoute (size_t slot, int field);
+    void rememberLane();
+    void beginNodeEdit (size_t index, float level, int hit);
+    void moveNode (size_t index, float level);
+    void selectNode (size_t node);
     void toggleRecord();
     void stopRecord();
     void capturePoint (double elapsed);
@@ -36,13 +41,17 @@ private:
     std::array<juce::String, MotionSequencer::fieldCount> names;
     std::array<juce::TextButton, MotionSequencer::laneCount> lanes;
     juce::TextButton play { "Lecture" }, record { "REC" }, rebound { "Rebond" }, learn { "Lier" };
-    juce::Slider duration, pointTime, pointLevel;
+    juce::TextButton segments { "Segments" }, removeNode { "Retirer" }, undo { "Annuler" };
+    juce::ToggleButton grid { "Grille x16" };
+    juce::Slider duration, pointTime, pointLevel, bend;
     juce::Label durationLabel, pointTimeLabel, pointLevelLabel, status;
     std::array<juce::ComboBox, MotionSequencer::routeCount> targets;
     std::array<juce::Slider, MotionSequencer::routeCount> depths;
     MotionSequencer::Lane lane;
     std::unique_ptr<CurveView> plot;
-    size_t selectedLane = 0, selectedPoint = 0;
+    std::array<std::optional<MotionSequencer::Lane>, MotionSequencer::laneCount> undoLanes;
+    size_t selectedLane = 0, selectedPoint = 0, selectedNode = 0;
+    bool segmentMode = false;
     unsigned revision = 0;
     bool learning = false, armed = false;
     int recordingField = -1;

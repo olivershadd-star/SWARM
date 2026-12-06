@@ -110,6 +110,15 @@ struct VoiceRoute
 };
 using VoiceRoutes = std::array<VoiceRoute, 2>;
 
+struct OscillatorEdit
+{
+    float semitones = 0.0f;
+    float pan = 0.0f;
+    float gain = 1.0f;
+};
+using OscillatorBank = std::array<OscillatorEdit, oscillatorsPerSwarm>;
+using OscillatorLayout = std::array<OscillatorBank, 2>;
+
 class SwarmEngine
 {
 public:
@@ -140,6 +149,8 @@ public:
         delayLeft.assign (capacity, 0.0f);
         delayRight.assign (capacity, 0.0f);
         current = target;
+        oscillatorCurrent = oscillatorTargets;
+        oscillatorRamp = 0;
         smoothingRemaining = 0;
         pitchFactor.fill (1.0f);
     }
@@ -155,6 +166,24 @@ public:
                 return;
             }
         }
+    }
+
+    void setOscillatorLayout (const OscillatorLayout& layout) noexcept
+    {
+        for (size_t bank = 0; bank < layout.size(); ++bank)
+            for (size_t slot = 0; slot < layout[bank].size(); ++slot)
+            {
+                const auto& edit = layout[bank][slot];
+                auto& dest = oscillatorTargets[bank][slot];
+                const auto& previous = oscillatorEdits[bank][slot];
+                if (edit.semitones != previous.semitones || edit.pan != previous.pan || edit.gain != previous.gain)
+                {
+                    dest = edit;
+                    dest.semitones = std::exp2 (edit.semitones / 12.0f);
+                    oscillatorEdits[bank][slot] = edit;
+                    oscillatorRamp = smoothingLength;
+                }
+            }
     }
 
     void setVoiceRoutes (VoiceRoutes routes) noexcept { voiceRoutes = routes; }
@@ -292,6 +321,20 @@ public:
         {
             outputLeft = outputRight = 0.0f;
             return;
+        }
+        if (oscillatorRamp > 0)
+        {
+            for (size_t bank = 0; bank < oscillatorCurrent.size(); ++bank)
+                for (size_t slot = 0; slot < oscillatorCurrent[bank].size(); ++slot)
+                {
+                    auto& value = oscillatorCurrent[bank][slot];
+                    const auto& dest = oscillatorTargets[bank][slot];
+                    value.semitones = lerp (value.semitones, dest.semitones, smoothingAlpha);
+                    value.pan = lerp (value.pan, dest.pan, smoothingAlpha);
+                    value.gain = lerp (value.gain, dest.gain, smoothingAlpha);
+                }
+            if (--oscillatorRamp == 0)
+                oscillatorCurrent = oscillatorTargets;
         }
         if (smoothingRemaining > 0)
         {
@@ -651,7 +694,8 @@ private:
             const float cents = std::clamp (detune, 0.0f, 60.0f) * curved + 7.5f * motion * movement;
             // Second-order Taylor approx of 2^(cents/1200): avoids millions of exp2 calls.
             const float ratio = 1.0f + 0.00057762265f * cents + 0.000000166825f * cents * cents;
-            const float delta = std::max (rootFrequency * ratio / sampleRate, 0.0000001f);
+            const auto& edit = oscillatorCurrent[bankIndex][static_cast<size_t> (i)];
+            const float delta = std::max (rootFrequency * ratio * edit.semitones / sampleRate, 0.0000001f);
             const float phase = o.phase;
             advancePhase (o.phase, delta);
             advancePhase (o.motionPhase, motionSteps[bankIndex][static_cast<size_t> (i)]);
@@ -659,14 +703,14 @@ private:
             // Keep both phases running so reopening a bank or voice pair preserves its trajectory.
             const float pair = std::abs (static_cast<float> (i - oscillatorsPerSwarm / 2));
             const float weight = pair == 0.0f ? centralGain : outerGain * clamp01 ((density + 1.0f) * 0.5f - pair);
-            if (! audible || weight <= 0.0f)
+            if (! audible || weight <= 0.0f || edit.gain <= 0.0f)
                 continue;
 
             const float waveform = sawPulse (phase, delta, shape, smoothedQuality, *tables, pulse);
             const float panMotion = triangle (o.motionPhase + (o.motionPhase > 0.63f ? -0.63f : 0.37f));
             const float pan = clamp01 (0.5f + (bankIndex == 1 ? -1.0f : 1.0f) * position * width * 0.45f
-                                         + panMotion * panDepth * 0.12f);
-            const float gain = waveform * weight * (1.0f + movement * ampDepth * 0.18f) * normalizer;
+                                         + panMotion * panDepth * 0.12f + edit.pan * 0.5f);
+            const float gain = waveform * weight * (1.0f + movement * ampDepth * 0.18f) * normalizer * edit.gain;
             left += gain * (1.0f - pan);
             right += gain * pan;
         }
@@ -783,6 +827,17 @@ private:
     float cachedDecay = -1.0f, cachedFilterDecay = -1.0f;
     float decayCoef = 0.0f, filterDecayCoef = 0.0f;
     VoiceRoutes voiceRoutes {};
+    static OscillatorLayout neutralRatios() noexcept
+    {
+        OscillatorLayout result {};
+        for (auto& bank : result)
+            for (auto& item : bank)
+                item.semitones = 1.0f;
+        return result;
+    }
+    OscillatorLayout oscillatorEdits {};
+    OscillatorLayout oscillatorTargets = neutralRatios(), oscillatorCurrent = neutralRatios();
+    int oscillatorRamp = 0;
     float saturation = 1.0f, makeup = 1.0f;
     float ic1[2] {}, ic2[2] {};
     float a1 = 1.0f, a2 = 0.0f, a3 = 0.0f;

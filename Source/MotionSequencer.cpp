@@ -114,8 +114,49 @@ unsigned MotionSequencer::getRevision (size_t lane) const noexcept
     return snapshots[lane].revision.load (std::memory_order_acquire);
 }
 
+void MotionSequencer::bakeSegments (Lane& lane) noexcept
+{
+    if (lane.nodeCount < 2 || lane.nodeCount > maxNodes)
+    {
+        lane.nodeCount = 0;
+        return;
+    }
+    const auto count = lane.nodeCount;
+    for (size_t i = 0; i < count; ++i)
+    {
+        auto& node = lane.nodes[i];
+        node.level = bounded (node.level, 0.0f, 1.0f, 0.5f);
+        node.bend = bounded (node.bend, -1.0f, 1.0f, 0.0f);
+        if (! std::isfinite (node.time)
+            || (i > 0 && node.time - lane.nodes[i - 1].time < 0.5f / static_cast<float> (intervals)))
+        {
+            lane.nodeCount = 0;
+            return;
+        }
+    }
+    if (lane.nodes[0].time != 0.0f || lane.nodes[count - 1].time != 1.0f)
+    {
+        lane.nodeCount = 0;
+        return;
+    }
+    if (! lane.recorded)
+        lane.nodes[count - 1].level = lane.nodes[0].level;
+    size_t segment = 0;
+    for (size_t sample = 0; sample <= intervals; ++sample)
+    {
+        const auto phase = static_cast<float> (sample) / static_cast<float> (intervals);
+        while (segment + 2 < count && phase > lane.nodes[segment + 1].time)
+            ++segment;
+        const auto& left = lane.nodes[segment];
+        const auto& right = lane.nodes[segment + 1];
+        const auto t = (phase - left.time) / (right.time - left.time);
+        lane.curve[sample] = anks::lerp (left.level, right.level, t + left.bend * t * (t - 1.0f));
+    }
+}
+
 unsigned MotionSequencer::setLane (size_t lane, Lane settings, bool restart)
 {
+    bakeSegments (settings);
     settings.seconds = bounded (settings.seconds, minimumSeconds, maximumSeconds, 3.0f);
     for (auto& point : settings.curve)
         point = bounded (point, 0.0f, 1.0f, 0.5f);
@@ -172,6 +213,20 @@ juce::ValueTree MotionSequencer::save() const
             destination.setProperty ("depth", route.depth, nullptr);
             child.addChild (destination, -1, nullptr);
         }
+        if (lane.nodeCount > 0)
+        {
+            juce::ValueTree segments { "Segments" };
+            for (size_t j = 0; j < lane.nodeCount; ++j)
+            {
+                const auto& node = lane.nodes[j];
+                juce::ValueTree point { "Node" };
+                point.setProperty ("time", node.time, nullptr);
+                point.setProperty ("level", node.level, nullptr);
+                point.setProperty ("bend", node.bend, nullptr);
+                segments.addChild (point, -1, nullptr);
+            }
+            child.addChild (segments, -1, nullptr);
+        }
         state.addChild (child, -1, nullptr);
     }
     return state;
@@ -207,6 +262,16 @@ void MotionSequencer::restore (const juce::ValueTree& state)
             lane.routes[j] = { findField (route["target"].toString()),
                                static_cast<float> (route.getProperty ("depth", 0.5f)) };
         }
+        const auto segments = child.getChildWithName ("Segments");
+        lane.nodeCount = 0;
+        if (segments.getNumChildren() <= static_cast<int> (maxNodes))
+            for (const auto& point : segments)
+                if (point.hasType ("Node"))
+                    lane.nodes[lane.nodeCount++] = {
+                        static_cast<float> (point.getProperty ("time", -1.0f)),
+                        static_cast<float> (point.getProperty ("level", 0.5f)),
+                        static_cast<float> (point.getProperty ("bend", 0.0f))
+                    };
     }
 
     for (size_t i = 0; i < laneCount; ++i)

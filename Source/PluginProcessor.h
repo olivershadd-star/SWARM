@@ -52,6 +52,8 @@ public:
     const juce::NormalisableRange<double>& getKnobRange (size_t field) const noexcept { return knobRanges[field]; }
     static juce::StringArray factoryPresetNames();
     void loadFactoryPreset (int index);
+    anks::OscillatorLayout getOscillatorLayout() const noexcept;
+    void setOscillator (size_t bank, size_t slot, anks::OscillatorEdit) noexcept;
     void captureScene (int sceneIndex);
     void recallScene (int sceneIndex);
     void setSceneParameter (int sceneIndex, const juce::String& id, float value);
@@ -68,6 +70,12 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout();
     void applyLivePatch (const anks::Patch&);
     anks::VoiceRoutes readVoiceRoutes() const noexcept;
+    void replaceOscillators (const anks::OscillatorLayout&) noexcept;
+    struct AtomicOscillator
+    {
+        std::atomic<float> semitones { 0.0f }, pan { 0.0f }, gain { 1.0f };
+    };
+    std::array<std::array<AtomicOscillator, anks::oscillatorsPerSwarm>, 2> oscillatorLayout {};
     anks::Patch readLivePatch() const noexcept;
     anks::Patch readBlendedScenes() const noexcept;
     void applyMorphTrims (anks::Patch&) const noexcept;
