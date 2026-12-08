@@ -38,3 +38,9 @@ En 0.13.0, chaque coin du **MORPH** peut avoir ses propres courbes, gestes REC, 
 Dans **Séquenceur**, tu peux dessiner une courbe de LFO, la lier à plusieurs potards ou enregistrer un geste avec **REC**. Les courbes et les gestes se rejouent en boucle.
 
 [Mode d’emploi et sources de la 0.13.0](https://github.com/olivershadd-star/SWARM/tree/swarm-v0.13.0) · [Architecture et DSP](https://github.com/olivershadd-star/SWARM/blob/swarm-v0.13.0/docs/ARCHITECTURE.md) · [Documentation historique de la 0.2](https://github.com/olivershadd-star/SWARM/blob/b97c3b34a919fe8fdc8ba064fb52483bae1ac02f/README.md)
+
+## Attribution / Paternité
+
+**Aniki Shad / ANKS Labs — SWARM.** Si vous réutilisez les contributions originales d'ANKS Labs lorsque la licence le permet, merci de citer leur auteur et [le projet source](https://github.com/olivershadd-star/SWARM). Respectez les licences et crédits des tiers. Cette mention ne change pas la licence du dépôt.
+
+If you reuse original ANKS Labs contributions where permitted, please credit **Aniki Shad / ANKS Labs** and link to the original project. Preserve third-party notices and applicable licences. This notice does not grant additional rights or change the project's licence.
