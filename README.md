@@ -14,10 +14,10 @@
 
 ---
 
-## Télécharger SWARM 0.13.0 pour Windows x64
+## Télécharger SWARM pour Windows x64 (toutes les versions)
 
-- **Ableton Live et autres hôtes VST3** — [Télécharger le ZIP VST3](https://github.com/olivershadd-star/SWARM/releases/download/v0.13.0/ANKS-SWARM-01-0.13.0-Windows-x64-VST3.zip)
-- **Application autonome** — [Télécharger le ZIP standalone portable](https://github.com/olivershadd-star/SWARM/releases/download/v0.13.0/ANKS-SWARM-01-0.13.0-Windows-x64-Portable.zip)
+- **Ableton Live et autres hôtes VST3** — [Choisir le dernier ZIP VST3](https://github.com/olivershadd-star/SWARM/releases)
+- **Application autonome** — [Choisir le dernier ZIP autonome](https://github.com/olivershadd-star/SWARM/releases)
 
 1. Fais un clic droit sur le ZIP téléchargé, puis choisis **Extraire tout**.
 2. Pour **Ableton Live**, copie le dossier `ANKS SWARM 01.vst3` dans `C:\Program Files\Common Files\VST3`. Active le dossier système VST3 dans les préférences de Live, puis relance l’analyse.
@@ -25,7 +25,7 @@
 
 **EN** — Download the VST3 or portable ZIP above and extract it. For your DAW, copy the VST3 bundle to the Windows system VST3 folder and rescan. For the portable app, run the extracted EXE.
 
-[Page de la version 0.13.0](https://github.com/olivershadd-star/SWARM/releases/tag/v0.13.0) · [Toutes les versions](../../releases)
+[Page de la version 0.13.0](https://github.com/olivershadd-star/SWARM/releases) · [Toutes les versions](../../releases)
 
 ---
 
