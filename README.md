@@ -3,7 +3,7 @@
 # ANKS LABS / SWARM / 01
 ### DUAL SWARM OSCILLATORS · XY MORPHING · DSP
 
-![Status](https://img.shields.io/badge/STATUS-PROTOTYPE_V0.13.0-EF343E?style=for-the-badge&labelColor=10151E)
+![Status](https://img.shields.io/badge/STATUS-PROTOTYPE_V0.14.0-EF343E?style=for-the-badge&labelColor=10151E)
 ![Audio](https://img.shields.io/badge/AUDIO-DEVELOPMENT-19B9FF?style=for-the-badge&labelColor=10151E)
 
 **BUILD. BREAK. REWIRE. LISTEN.**
@@ -14,30 +14,32 @@
 
 ---
 
-## Télécharger SWARM pour Windows x64 (toutes les versions)
+![L'interface de SWARM 0.14.0](https://github.com/olivershadd-star/SWARM/raw/swarm-v0.14.0/docs/images/essaims.png)
 
-- **Ableton Live et autres hôtes VST3** — [Choisir le dernier ZIP VST3](https://github.com/olivershadd-star/SWARM/releases)
-- **Application autonome** — [Choisir le dernier ZIP autonome](https://github.com/olivershadd-star/SWARM/releases)
+## Télécharger SWARM 0.14.0 pour Windows x64
+
+[![Application autonome](https://img.shields.io/badge/TÉLÉCHARGER-APPLICATION_AUTONOME-EF343E?style=for-the-badge&labelColor=10151E)](https://github.com/olivershadd-star/SWARM/releases/download/v0.14.0/ANKS-SWARM-01-0.14.0-Windows-x64-Portable.zip)
+[![VST3 pour Ableton Live](https://img.shields.io/badge/TÉLÉCHARGER-VST3_POUR_ABLETON-EF343E?style=for-the-badge&labelColor=10151E)](https://github.com/olivershadd-star/SWARM/releases/download/v0.14.0/ANKS-SWARM-01-0.14.0-Windows-x64-VST3.zip)
 
 1. Fais un clic droit sur le ZIP téléchargé, puis choisis **Extraire tout**.
 2. Pour **Ableton Live**, copie le dossier `ANKS SWARM 01.vst3` dans `C:\Program Files\Common Files\VST3`. Active le dossier système VST3 dans les préférences de Live, puis relance l’analyse.
-3. Pour le **standalone**, lance `ANKS SWARM 01.exe` depuis le dossier extrait. Clique sur **Jouer un accord** pour entendre le synthé.
+3. Pour le **standalone**, lance `ANKS SWARM 01.exe` depuis le dossier extrait. Clique sur **ACCORD TEST** ou **PIANO** pour entendre le synthé.
 
 **EN** — Download the VST3 or portable ZIP above and extract it. For your DAW, copy the VST3 bundle to the Windows system VST3 folder and rescan. For the portable app, run the extracted EXE.
 
-[Page de la version 0.13.0](https://github.com/olivershadd-star/SWARM/releases) · [Toutes les versions](../../releases)
+[Page de la version 0.14.0](https://github.com/olivershadd-star/SWARM/releases/tag/v0.14.0) · [Toutes les versions](../../releases)
 
 ---
 
 ## Le projet
 
-**SWARM / 01** est un synthétiseur à deux banques de dents de scie, avec détune, mouvement stéréo, filtre résonant et morphing XY entre quatre scènes. Il dispose de 16 voix au maximum et d’un séquenceur interne à trois pistes.
+**SWARM / 01** est un synthétiseur à deux essaims de sept oscillateurs, tourné vers les sons sombres, sales et métalliques. Un pad mélange quatre sons, un par coin, et trois courbes animent les réglages. Il dispose de 16 voix au maximum et de 41 presets.
 
-En 0.13.0, chaque coin du **MORPH** peut avoir ses propres courbes, gestes REC, durées et destinations. Le pad mélange leurs mouvements. Pour l’entendre, charge **Rebond**, joue une note ou active l’accord du standalone, ouvre **Séquenceur**, active **MORPH**, puis balaie les coins sur le petit pad XY.
+En 0.14.0 : des volumes justes, des essaims stables ou vivants, trois filtres qui saturent de l'intérieur, un grave qui reste propre sous la saleté, du métal et une tôle qui résonne, le jeu lié avec glissé et unisson, un **Mutator** pour chercher des sons, la capture du geste d'un son enregistré, et une nouvelle interface.
 
-Dans **Séquenceur**, tu peux dessiner une courbe de LFO, la lier à plusieurs potards ou enregistrer un geste avec **REC**. Les courbes et les gestes se rejouent en boucle.
+Version expérimentale. L'essai dans Ableton Live reste à faire.
 
-[Mode d’emploi et sources de la 0.13.0](https://github.com/olivershadd-star/SWARM/tree/swarm-v0.13.0) · [Architecture et DSP](https://github.com/olivershadd-star/SWARM/blob/swarm-v0.13.0/docs/ARCHITECTURE.md) · [Documentation historique de la 0.2](https://github.com/olivershadd-star/SWARM/blob/b97c3b34a919fe8fdc8ba064fb52483bae1ac02f/README.md)
+[Mode d'emploi illustré](https://github.com/olivershadd-star/SWARM/blob/swarm-v0.14.0/README.md) · [Sources de la 0.14.0](https://github.com/olivershadd-star/SWARM/tree/swarm-v0.14.0) · [Architecture et DSP](https://github.com/olivershadd-star/SWARM/blob/swarm-v0.14.0/docs/ARCHITECTURE.md)
 
 ## Attribution / Paternité
 
