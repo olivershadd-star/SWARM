@@ -156,6 +156,8 @@ public:
         studio.takesControllers.store (false);
     }
     void openTrack (int track) { ui.openSample (track); }
+    bool canUndo() const override { return true; }
+    void undo() override { ui.key ('Z', true, trig::ModControl); ui.key ('Z', false, trig::ModControl); repaint(); }
 
     void refresh() override
     {

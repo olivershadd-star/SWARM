@@ -677,6 +677,20 @@ void worksWithTheMouse()
     drag ({ x (5.0), 80.0f }, { x (5.0), 80.0f }, 2); // double click opens the steps of the block
     EXPECT (rig.project().sequence == song.blocks[1].pattern, "Kinetakt pas ouvert sur la variation");
 
+    // A step laid with the mouse, then taken back.
+    click ("place-sequencer");
+    auto* steps = find (*editor, "sequencer-page");
+    const auto wasOn = rig.project().patterns[static_cast<size_t> (rig.project().sequence)].tracks[15].steps[0].trig;
+    const auto isOn = [&] { return rig.project().patterns[static_cast<size_t> (rig.project().sequence)].tracks[15].steps[0].trig; };
+    const juce::Point<float> firstKey (308.0f, 530.0f);
+    const juce::MouseEvent press (source, firstKey, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 0, 0, 0, 0, 0, steps, steps, {}, firstKey, {}, 1, false);
+    steps->mouseDown (press);
+    steps->mouseUp (press);
+    click ("place-sequencer");
+    EXPECT (isOn() != wasOn, "le pas n'est pas pose");
+    click ("undo-sound");
+    EXPECT (isOn() == wasOn, "le pas n'est pas annule");
+
     // Every page opens, draws and closes without a sound playing.
     for (const char* place : { "place-synth", "place-sequencer", "place-mixer", "show-loops", "master-settings", "place-song", "place-synth" })
     {

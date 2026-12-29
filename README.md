@@ -111,7 +111,7 @@ Chaque piste a un gain d'entrée, trois bandes d'égaliseur, une place gauche-dr
 - Double-clic sur un bloc : il s'ouvre dans Kinétakt. Clic droit : nom, longueur, couper en deux.
 - Clic dans la règle : la lecture partira de là. **Ctrl + molette** : zoom. Double-clic dans la règle : tout revoir.
 - **BOUNCE DU MORCEAU EN WAV** fabrique le fichier (24 bits) bien plus vite que la durée du morceau.
-- Sur cette page, **ANNULER** revient en arrière dans l'arrangement.
+- **ANNULER** revient en arrière sur la page ouverte : le son sur SYNTHÉ, les pas sur KINÉTAKT, les blocs ici.
 
 ### Enregistrer
 

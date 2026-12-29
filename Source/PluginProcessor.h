@@ -164,7 +164,9 @@ private:
     anks::SwarmEngine engine;
 
 public:
-    Studio studio { *this };
+    // Held on the heap: a host or a test may place the instrument itself on a small stack.
+    std::unique_ptr<Studio> studioStorage = std::make_unique<Studio> (*this);
+    Studio& studio = *studioStorage;
 
 private:
 

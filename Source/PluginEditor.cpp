@@ -2162,10 +2162,10 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
     mutateButton.setComponentID ("mutate");
     mutateButton.setTooltip (utf ("Change au hasard tout ce qui n'est pas verrouillé dans MUTATOR."));
     undoButton.setComponentID ("undo-sound");
-    undoButton.setTooltip (utf ("Revient au son d'avant le dernier preset ou la dernière mutation."));
+    undoButton.setTooltip (utf ("Revient en arrière : le son sur SYNTHÉ, les pas sur KINÉTAKT, les blocs sur ARRANGER."));
     undoButton.onClick = [this]
     {
-        if (auto* page = studioPage(); page != nullptr && view == View::song)
+        if (auto* page = studioPage())
             page->undo();
         else
             processor.undoSound();
@@ -2408,7 +2408,7 @@ void SwarmEditor::timerCallback()
         page->refresh();
     else
         pages[static_cast<size_t> (view)]->refresh();
-    undoButton.setEnabled (view == View::song ? studioPage()->canUndo() : processor.canUndoSound());
+    undoButton.setEnabled (isStudio (view) ? studioPage()->canUndo() : processor.canUndoSound());
     const auto& studio = processor.studio;
     const bool follows = processor.motion.followsHost();
     playButton.setToggleState (studio.isPlaying(), juce::dontSendNotification);
