@@ -296,6 +296,7 @@ void SwarmProcessor::prepareToPlay (double sampleRate, int)
     motion.prepare (sampleRate);
     samplesPerMeterDecaySecond = std::max (1.0, sampleRate);
     engine.setVoiceLimit (getVoiceBudget());
+    studio.prepare (sampleRate);
     activeVoiceCount.store (0, std::memory_order_relaxed);
 }
 
@@ -434,7 +435,7 @@ juce::String SwarmProcessor::getCornerName (int corner) const
 void SwarmProcessor::rememberSound()
 {
     juce::MemoryBlock state;
-    getStateInformation (state);
+    getSoundState (state);
     if (! history.empty() && history.back() == state)
         return;
     if (history.size() == 24)
@@ -446,7 +447,7 @@ void SwarmProcessor::undoSound()
 {
     if (history.empty())
         return;
-    const auto state = history.back();
+    const auto state = history.back(); // the sound only: the song and the mixer stay as they are
     history.pop_back();
     mutator.forget();
     restoreSound (state);
@@ -454,9 +455,12 @@ void SwarmProcessor::undoSound()
 
 void SwarmProcessor::restoreSound (const juce::MemoryBlock& state)
 {
-    // Voice budget and quality belong to the session, not to the sound.
+    // Voice budget, quality and tempo belong to the session, not to the sound.
     const float budget = voiceBudget->load(), quality = oscillatorQuality->load();
-    setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    const float tempo = motion.getTempo();
+    const bool host = motion.followsHost();
+    setSoundState (state.getData(), static_cast<int> (state.getSize()));
+    motion.setTempo (tempo, host);
     setChoice ("voiceBudget", budget);
     setChoice ("oscQuality", quality);
 }
@@ -498,7 +502,7 @@ bool SwarmProcessor::saveSound (const juce::File& file)
     soundName = target.getFileNameWithoutExtension();
     factoryIndex = -1;
     juce::MemoryBlock state;
-    getStateInformation (state);
+    getSoundState (state);
     if (target.replaceWithData (state.getData(), state.getSize()))
         return true;
     soundName = previousName;
@@ -541,7 +545,10 @@ void SwarmProcessor::loadFactoryPreset (int index)
     cornerNames = sound.cornerNames;
     soundName = factoryPresetNames()[index];
     factoryIndex = index;
+    const float tempo = motion.getTempo();
+    const bool host = motion.followsHost();
     motion.restore ({});
+    motion.setTempo (tempo, host);
     if (cycleSeconds > 0.0f)
     {
         unsigned revision = 0;
@@ -682,23 +689,12 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
 
     anks::Patch target;
     std::optional<std::array<float, 4>> motionWeights;
+    const auto transport = studio.beginBlock (numSamples, engine);
+    const float padX = morphX->load (std::memory_order_relaxed), padY = morphY->load (std::memory_order_relaxed);
     if (morphEnabled->load (std::memory_order_relaxed) >= 0.5f)
     {
-        const float x = morphX->load (std::memory_order_relaxed);
-        const float y = morphY->load (std::memory_order_relaxed);
-        motionWeights = anks::sceneWeights (x, y);
-        bool changed = x != lastMorphX || y != lastMorphY;
-        for (size_t i = 0; i < scenes.size(); ++i)
-            if (scenes[i].tryLoad (audioScenes[i], &audioGenerations[i]))
-                changed = true;
-        if (changed)
-        {
-            lastMorphX = x;
-            lastMorphY = y;
-            cachedMorph = anks::interpolateScenes (audioScenes, x, y);
-        }
-        target = cachedMorph;
-        applyMorphTrims (target);
+        motionWeights = anks::sceneWeights (padX, padY);
+        target = blendAudioScenes (padX, padY);
     }
     else
     {
@@ -718,6 +714,13 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
                     clock.ppq = *ppq;
                 clock.playing = position->getIsPlaying();
             }
+    if (! motion.followsHost() && transport.beat)
+    {
+        // The curves counted in beats run in step with the sequencer.
+        clock.bpm = transport.tempo;
+        clock.ppq = transport.beat;
+        clock.internal = true;
+    }
     const bool animated = motion.beginBlock (clock, motionWeights);
     if (! animated)
         engine.setPatch (target);
@@ -767,15 +770,43 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     const auto end = midi.end();
     anks::Patch played = target;
     int nextMotionSample = 0;
+    bool wasDriven = false;
+    juce::Point<float> pad { padX, padY };
+    const auto shapeSound = [&] (int sample)
+    {
+        played = target;
+        const bool driven = studio.drivesSound();
+        wasDriven = driven;
+        pad = { padX, padY };
+        if (driven)
+        {
+            if (const auto moved = studio.readPad(); moved.x || moved.y)
+            {
+                pad = { moved.x.value_or (padX), moved.y.value_or (padY) };
+                played = blendAudioScenes (pad.x, pad.y);
+            }
+            studio.shape (played, knobRanges);
+        }
+        if (animated)
+            motion.apply (played, knobRanges, sample);
+        engine.setPatch (played);
+        nextMotionSample = sample + motion.getUpdateInterval();
+    };
     for (int sample = 0; sample < numSamples; ++sample)
     {
-        if (animated && sample == nextMotionSample)
+        bool reshape = (animated || studio.drivesSound()) && sample >= nextMotionSample;
+        while (const auto* due = studio.nextEvent (sample))
         {
-            played = target;
-            motion.apply (played, knobRanges, sample);
-            engine.setPatch (played);
-            nextMotionSample += motion.getUpdateInterval();
+            // A step sets the sound first, then plays its note.
+            if (reshape && due->kind == anks::kinetakt::Kind::On)
+            {
+                shapeSound (sample);
+                reshape = false;
+            }
+            reshape |= studio.applyEvent (engine);
         }
+        if (reshape || (wasDriven && ! studio.drivesSound()))
+            shapeSound (sample);
         while (event != end && (*event).samplePosition <= sample)
         {
             const auto metadata = *event;
@@ -784,6 +815,9 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
             if (metadata.numBytes > 3)
                 continue;
             const auto message = metadata.getMessage();
+            studio.recordKeyboard (message, sample);
+            if (studio.playKeyboard (message))
+                continue;
             if (message.isNoteOn())
                 engine.noteOn (message.getNoteNumber(), message.getFloatVelocity(), message.getChannel());
             else if (message.isNoteOff())
@@ -798,9 +832,14 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
                 engine.allNotesOff (message.getChannel());
         }
         engine.renderSample (left[sample], right[sample]);
+        studio.mix (left[sample], right[sample]);
         peak = std::max ({peak, std::abs (left[sample]), std::abs (right[sample])});
     }
     motion.endBlock (numSamples, played);
+    studio.endBlock (numSamples);
+    padDriven.store (pad.x != padX || pad.y != padY, std::memory_order_relaxed);
+    playedPadX.store (pad.x, std::memory_order_relaxed);
+    playedPadY.store (pad.y, std::memory_order_relaxed);
     const auto previousPeak = outputPeak.load (std::memory_order_relaxed);
     const auto decay = static_cast<float> (std::exp (-numSamples / (0.175 * samplesPerMeterDecaySecond)));
     outputPeak.store (std::max (peak, previousPeak * decay), std::memory_order_relaxed);
@@ -808,7 +847,85 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     activeVoiceCount.store (engine.getActiveVoiceCount(), std::memory_order_relaxed);
 }
 
+anks::Patch SwarmProcessor::blendAudioScenes (float x, float y) noexcept
+{
+    bool changed = x != lastMorphX || y != lastMorphY;
+    for (size_t i = 0; i < scenes.size(); ++i)
+        if (scenes[i].tryLoad (audioScenes[i], &audioGenerations[i]))
+            changed = true;
+    if (changed)
+    {
+        lastMorphX = x;
+        lastMorphY = y;
+        cachedMorph = anks::interpolateScenes (audioScenes, x, y);
+    }
+    auto patch = cachedMorph;
+    applyMorphTrims (patch);
+    return patch;
+}
+
+namespace
+{
+constexpr char projectMark[] = "SWARMPRJ"; // eight letters, then a ValueTree in JUCE's binary form
+constexpr int projectMarkSize = 8;
+}
+
+juce::File SwarmProcessor::projectFolder() { return presets::userFolder().getChildFile ("Projets"); }
+
+bool SwarmProcessor::saveProject (const juce::File& file)
+{
+    const auto target = file.withFileExtension (".swarmprojet");
+    juce::MemoryBlock state;
+    getStateInformation (state);
+    return target.getParentDirectory().createDirectory() && target.replaceWithData (state.getData(), state.getSize());
+}
+
+bool SwarmProcessor::loadProject (const juce::File& file)
+{
+    juce::MemoryBlock state;
+    if (file.getSize() < projectMarkSize || file.getSize() > 1024ll * 1024ll * 1024ll || ! file.loadFileAsData (state)
+        || std::memcmp (state.getData(), projectMark, static_cast<size_t> (projectMarkSize)) != 0)
+        return false;
+    history.clear();
+    mutator.forget();
+    setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    return true;
+}
+
 void SwarmProcessor::getStateInformation (juce::MemoryBlock& destination)
+{
+    juce::ValueTree project { "SwarmProject" };
+    juce::MemoryBlock sound;
+    getSoundState (sound);
+    project.setProperty ("sound", sound, nullptr);
+    project.addChild (studio.save(), -1, nullptr);
+    juce::MemoryOutputStream stream (destination, false);
+    stream.write (projectMark, static_cast<size_t> (projectMarkSize));
+    project.writeToStream (stream);
+}
+
+void SwarmProcessor::setStateInformation (const void* data, int size)
+{
+    if (size <= projectMarkSize || std::memcmp (data, projectMark, static_cast<size_t> (projectMarkSize)) != 0)
+    {
+        // A project made before 0.15.0 holds the sound alone.
+        if (getXmlFromBinary (data, size) != nullptr)
+        {
+            studio.clear();
+            setSoundState (data, size);
+        }
+        return;
+    }
+    const auto project = juce::ValueTree::readFromData (static_cast<const char*> (data) + projectMarkSize, static_cast<size_t> (size - projectMarkSize));
+    if (! project.hasType ("SwarmProject"))
+        return;
+    const auto* sound = project["sound"].getBinaryData();
+    studio.restore (project.getChildWithName ("Studio"));
+    if (sound != nullptr)
+        setSoundState (sound->getData(), static_cast<int> (sound->getSize()));
+}
+
+void SwarmProcessor::getSoundState (juce::MemoryBlock& destination)
 {
     auto state = parameters.copyState();
     juce::ValueTree sceneState { "SwarmScenes" };
@@ -857,7 +974,7 @@ void SwarmProcessor::getStateInformation (juce::MemoryBlock& destination)
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destination);
 }
 
-void SwarmProcessor::setStateInformation (const void* data, int size)
+void SwarmProcessor::setSoundState (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
     {

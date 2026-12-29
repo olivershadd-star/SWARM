@@ -3,6 +3,7 @@
 #include "DSP/SwarmEngine.h"
 #include "MotionSequencer.h"
 #include "Mutator.h"
+#include "Studio.h"
 #include <array>
 #include <atomic>
 #include <mutex>
@@ -33,6 +34,13 @@ public:
 
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
+    // The sound alone, without the sequencer, the tracks and the mixer.
+    void getSoundState (juce::MemoryBlock&);
+    void setSoundState (const void*, int);
+    // The whole project: sound, steps, loops, mixer and song in one file.
+    bool saveProject (const juce::File&);
+    bool loadProject (const juce::File&);
+    static juce::File projectFolder();
 
     static constexpr std::array<const char*, anks::patchFields.size()> patchParameterIds {
         "detuneA", "widthA", "motionA", "detuneB", "widthB", "motionB",
@@ -88,6 +96,9 @@ public:
     juce::MidiKeyboardState auditionKeyboard;
     void setAuditionChord (bool playing) noexcept;
     float getFilterCutoff() const noexcept { return appliedCutoff.load (std::memory_order_relaxed); }
+    // Where the morph pad really is, steps and long curves included.
+    juce::Point<float> getPlayedPad() const noexcept { return { playedPadX.load (std::memory_order_relaxed), playedPadY.load (std::memory_order_relaxed) }; }
+    bool isPadDriven() const noexcept { return padDriven.load (std::memory_order_relaxed); }
     float getOutputPeak() const noexcept { return outputPeak.load (std::memory_order_relaxed); }
 
 private:
@@ -147,7 +158,15 @@ private:
     std::array<bool, lastKey - firstKey + 1> keyboardPlaying {};
     void handleNoteOn (juce::MidiKeyboardState*, int, int note, float velocity) override;
     void handleNoteOff (juce::MidiKeyboardState*, int, int note, float) override;
+    anks::Patch blendAudioScenes (float x, float y) noexcept;
+    std::atomic<float> playedPadX { 0.5f }, playedPadY { 0.5f };
+    std::atomic<bool> padDriven { false };
     anks::SwarmEngine engine;
+
+public:
+    Studio studio { *this };
+
+private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SwarmProcessor)
 };

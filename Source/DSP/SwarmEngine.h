@@ -1,7 +1,7 @@
 #pragma once
 
 // ANKS Labs SWARM / 01 -- JUCE-independent real-time DSP core.
-// Copyright (c) 2026 ANKS Labs. Private development prototype.
+// Copyright (c) 2026 ANKS Labs. AGPL-3.0-or-later, see LICENSE.
 // No heap allocation or locks in the audio rendering path.
 
 #include "BandLimited.h"

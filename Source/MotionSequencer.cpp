@@ -392,7 +392,7 @@ bool MotionSequencer::beginBlock (const HostClock& host, std::optional<std::arra
 {
     const bool hostAvailable = followsHost() && std::isfinite (host.bpm) && host.bpm > 0.0;
     const auto bpm = hostAvailable ? std::clamp (host.bpm, 1.0, 999.0) : static_cast<double> (getTempo());
-    const bool transport = hostAvailable && host.ppq.has_value() && std::isfinite (*host.ppq);
+    const bool transport = (hostAvailable || host.internal) && host.ppq.has_value() && std::isfinite (*host.ppq);
     morphing = weights.has_value();
     const auto scopeLimit = morphing ? scopeCount : size_t { 1 };
     destinations = {};

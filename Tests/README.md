@@ -26,3 +26,5 @@ puis exécuter `./swarm_quality`. La suite `SwarmControls` nécessite JUCE
 et vérifie aussi le chemin éditeur → paramètre → signal et la reprise d’état.
 
 `Tests/test_character.cpp` vérifie le moteur 0.14 : volumes, vie, grave propre, métal, jeu lié, unisson et réglages au hasard. `Tests/test_controls.cpp` vérifie l'interface, le Mutator, la capture de geste et les sauvegardes. Sous Linux, ce dernier a besoin d'un écran, même virtuel (`xvfb-run`).
+
+`Tests/test_studio.cpp` vérifie tout ce qui entoure le synthé depuis la 0.15.0 : pas à l'heure, boucles calées, bounce, mixage, morceau, export, synchro avec un hôte, souris et changements au hasard pendant qu'un fil audio joue. À lancer aussi avec `ulimit -s 1024`, qui imite la pile de Windows.

@@ -829,6 +829,9 @@ int main()
              && std::abs (reopened.getEffectivePatch().cutoff - scene.cutoff) < 0.1f
              && std::abs (reopened.getScene (2).delayMix - 0.5f) < 0.001f;
 
+    // Before 0.15.0 the state was this XML alone.
+    state.reset();
+    morph.getSoundState (state);
     const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), static_cast<int> (state.getSize()));
     auto oldState = juce::ValueTree::fromXml (*xml);
     oldState.removeChild (oldState.getChildWithName ("MotionSequencer"), nullptr);

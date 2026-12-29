@@ -1,6 +1,6 @@
 # SWARM / 01 — dossier technique / passation Codex
 
-Version 0.14.0.
+Version 0.15.0.
 
 ## Intention artistique
 
@@ -104,3 +104,15 @@ et dans Ableton reste propre à l’environnement cible.
 - **Métal** : trois sinus représentent chaque essaim et modulent l'autre, en anneau ou en FM tonale. La tôle est une banque de 16 modes aux rapports de plaque.
 - **Compatibilité** : les nouveaux champs sont ajoutés à la fin. Leur valeur par défaut est neutre à l'ouverture d'un ancien état.
 - **Mutator** : la même variation est appliquée aux potards et aux quatre coins. Chaque essai est écouté hors ligne par une copie du moteur, refusé s'il est muet, puis ramené au niveau du départ.
+
+## Studio (0.15.0)
+
+- `Studio` appartient au processeur et entoure le moteur : transport, 15 pistes, mixage, bounce, morceau. L'ordre d'un bloc audio est `beginBlock` (lecture du séquenceur, réglage des pistes), puis par échantillon `nextEvent` / `applyEvent`, le moteur, `mix`, et enfin `endBlock`.
+- `lab::Engine` est la façade modifiable de KINETAKT, côté interface. Chaque modification publie une copie complète par `anks::kinetakt::Exchange`, sans verrou. Le `Player` ne lit que cette copie.
+- Un seul projet pèse environ 3 Mo : ne jamais le poser sur la pile (1 Mo sous Windows). Les tests tournent aussi avec une pile de 1 Mo.
+- Patterns 0 à 15 : A à P. 16 à 63 : variations de l'arrangement, avec leur pattern d'origine dans `PatternName::parent`.
+- Un pas pilote SWARM par 8 potards (`knobTargets`) : un champ du patch, ou `targetPadX` / `targetPadY`. Le son est recalculé avant la note du même pas. Ordre : pad, courbes longues, potards des pas, puis les trois courbes de mouvement.
+- Les réglages de la console sont dans un second `AudioProcessorValueTreeState`, pour que changer de son ne touche ni au mixage ni au tempo.
+- Les échantillons sont échangés sous `getCallbackLock()`, et l'ancien est détruit après le verrou.
+- Projet : marque `SWARMPRJ`, puis un ValueTree binaire. Le son y est un bloc au format 0.14.0, les pistes sont en FLAC (ou WAV flottant au-delà de 0 dBFS). Un état sans la marque est un projet d'avant la 0.15.0.
+- L'export rend une seconde instance du processeur dans un fil séparé.

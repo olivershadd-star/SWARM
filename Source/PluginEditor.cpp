@@ -437,8 +437,9 @@ public:
 
     void refresh()
     {
-        const juce::Point<float> now (x()->getValue(), y()->getValue());
-        const bool active = editor.isMorphing();
+        const bool driven = editor.processor.isPadDriven();
+        const auto now = driven ? editor.processor.getPlayedPad() : juce::Point<float> (x()->getValue(), y()->getValue());
+        const bool active = editor.isMorphing() || driven;
         if (now != shown || active != awake)
         {
             if (active && now != shown)
@@ -1702,7 +1703,7 @@ public:
             scope[i].onClick = [this, i] { sequencer.selectScope (i); editor.timerCallback(); };
         }
         x += 12;
-        put (play, "LECTURE", 72, "Démarre ou arrête la piste choisie.");
+        put (play, "MARCHE", 72, "Démarre ou arrête la piste choisie.");
         play.onClick = [this] { sequencer.togglePlay(); editor.timerCallback(); };
         put (detail, utf ("DÉTAIL"), 66, "Ouvre tous les réglages de la piste : destinations, durée, segments, points.");
         detail.setComponentID ("show-sequencer");
@@ -1739,18 +1740,9 @@ public:
         }
         take.setButtonText ("CAPTER UN GESTE");
         take.setTooltip (utf ("Prend le mouvement d'un son enregistré et le pose sur une piste."));
-        take.setBounds (1012, 9, 126, 26);
+        take.setBounds (1127, 9, 126, 26);
         take.onClick = [this] { editor.showView (View::mutator); };
         addAndMakeVisible (take);
-        tempo.setComponentID ("strip-tempo");
-        tempo.setSliderStyle (juce::Slider::LinearBar);
-        tempo.setRange (30.0, 300.0, 0.1);
-        tempo.setNumDecimalPlacesToDisplay (0);
-        tempo.setTextValueSuffix (" BPM");
-        tempo.setTooltip (utf ("Tempo des courbes réglées en temps. Double-clic pour taper une valeur."));
-        tempo.setBounds (1146, 9, 107, 26);
-        tempo.onValueChange = [this] { editor.processor.motion.setTempo (static_cast<float> (tempo.getValue()), editor.processor.motion.followsHost()); };
-        addAndMakeVisible (tempo);
         for (size_t i = 0; i < rows.size(); ++i)
         {
             auto& item = rows[i];
@@ -1773,11 +1765,9 @@ public:
         for (size_t i = 0; i < scope.size(); ++i)
             scope[i].setToggleState (i == chosenScope, juce::dontSendNotification);
         play.setToggleState (sequencer.isPlaying(), juce::dontSendNotification);
-        play.setButtonText (sequencer.isPlaying() ? "STOP" : "LECTURE");
+        play.setButtonText (sequencer.isPlaying() ? "STOP" : "MARCHE");
         detail.setToggleState (editor.view == View::curves, juce::dontSendNotification);
         paste.setEnabled (sequencer.canPaste());
-        if (! tempo.isMouseButtonDown())
-            tempo.setValue (editor.processor.motion.getTempo(), juce::dontSendNotification);
         for (size_t i = 0; i < rows.size(); ++i)
         {
             auto& item = rows[i];
@@ -1937,7 +1927,6 @@ private:
     SequencerEditor& sequencer;
     std::array<juce::TextButton, 5> scope;
     juce::TextButton play, detail, copy, paste, piano, chord, take;
-    juce::Slider tempo;
     std::array<Row, 3> rows;
     std::unique_ptr<juce::MidiKeyboardComponent> keys;
     int dragging = -1;
@@ -1962,10 +1951,10 @@ public:
         add ("resonance", { 1154, 88, 104, 94 }, look::red);
         add ("drive", { 1034, 194, 104, 94 }, look::amber);
         add ("bassSplit", { 1154, 194, 104, 94 }, look::gold);
-        add ("output", { 1028, 344, 92, 98 }, look::red);
+        add ("output", { 1028, 338, 92, 98 }, look::red);
     }
 
-    static juce::Rectangle<int> meter() { return { 1130, 372, 128, 62 }; }
+    static juce::Rectangle<int> meter() { return { 1130, 350, 128, 62 }; }
 
     void paint (juce::Graphics& g) override
     {
@@ -1977,12 +1966,17 @@ public:
         look::drawLogo (g, { 12.0f, 5.0f, 46.0f, 42.0f });
         look::write (g, "SWARM", { 66, 8, 110, 22 }, 19.0f, look::text, juce::Justification::centredLeft, true);
         look::write (g, "ANKS LABS  /  v" + juce::String (JucePlugin_VersionString), { 66, 30, 112, 14 }, 9.5f, look::dim);
-        look::write (g, "VOIX MAX", { 1000, 13, 58, 26 }, 11.0f, look::dim, juce::Justification::centredRight);
-        look::write (g, utf ("QUALITÉ"), { 1120, 13, 58, 26 }, 11.0f, look::dim, juce::Justification::centredRight);
+        if (editor.isStudio (editor.view))
+        {
+            paintHelp (g);
+            return;
+        }
         look::drawPanel (g, { 8, 58, 168, 420 }, "FAMILLES", look::red);
         const auto& p = editor.playedPatch;
         look::drawPanel (g, { 1020, 58, 252, 240 }, "FILTRE", look::red, p.filterCharacter < 0.25f ? "propre" : (p.filterCharacter < 0.75f ? utf ("crémeux") : juce::String ("agressif")));
         look::drawPanel (g, { 1020, 306, 252, 172 }, "SORTIE", look::red, utf ("volume compensé"));
+        look::write (g, "VOIX MAX", { 1030, 448, 52, 22 }, 10.5f, look::dim);
+        look::write (g, utf ("QUALITÉ"), { 1140, 448, 48, 22 }, 10.5f, look::dim);
         const auto box = meter();
         const float peak = editor.processor.getOutputPeak();
         look::write (g, "NIVEAU", box.withHeight (14), 11.0f, look::dim);
@@ -2000,11 +1994,24 @@ public:
             g.setColour (i < voices ? look::red : look::line);
             g.fillRect (box.getX() + i * step, box.getY() + 51, step - 3, 11);
         }
-        look::write (g, editor.helpText.isEmpty() ? utf ("Survole un réglage pour lire ce qu'il fait. Maj : réglage fin. Double-clic : valeur de départ. Clic droit : lier à une piste.") : editor.helpText,
-                     { 20, 697, 1236, 16 }, 11.0f, editor.helpText.isEmpty() ? look::dim : look::text);
+        paintHelp (g);
+    }
+
+    void showSynth (bool shown)
+    {
+        for (auto* item : knobs)
+            item->setVisible (shown);
     }
 
 private:
+    void paintHelp (juce::Graphics& g)
+    {
+        look::write (g, editor.helpText.isEmpty() ? utf (editor.view == View::song ? "Glisse un pattern sur la ligne du temps. Tire le bord d'un bloc pour l'allonger. Clic droit sur un bloc : nom, longueur, couper en deux. Ctrl + molette : zoom."
+                          : editor.view == View::mixer ? "Clique un nom pour choisir la piste. Glisse des WAV sur les pistes. Double-clic sur un réglage : valeur de départ."
+                          : "Survole un réglage pour lire ce qu'il fait. Maj : réglage fin. Double-clic : valeur de départ. Clic droit : lier à une piste.") : editor.helpText,
+                     { 20, 697, 1236, 16 }, 11.0f, editor.helpText.isEmpty() ? look::dim : look::text);
+    }
+
     SwarmEditor& editor;
     juce::OwnedArray<Knob> knobs;
 };
@@ -2038,6 +2045,18 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
         page->setBounds (184, 58, 830, 422);
         surface->addChildComponent (*page);
     }
+    for (size_t i = 0; i < fieldCount; ++i)
+        processor.studio.fieldNames[i] = names[i];
+    studioPages = { createSequencerPage (p), createMixerPage (p), createSongPage (p) };
+    for (auto& page : studioPages)
+    {
+        page->go = [this] (StudioPage::Place place) { showPlace (place); };
+        surface->addChildComponent (*page);
+    }
+    studioPages[0]->setBounds (0, 54, designWidth, designHeight - 54);
+    studioPages[1]->setBounds (0, 54, designWidth, 640);
+    studioPages[2]->setBounds (0, 54, designWidth, 640);
+    onWave (*studioPages[1], [this] (int track) { showView (View::sequencer); openWave (*studioPages[0], track); });
     strip = std::make_unique<Strip> (*this, *sequencer);
     strip->setBounds (7, 485, 1266, 208);
     surface->addAndMakeVisible (*strip);
@@ -2061,15 +2080,60 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
     }
 
     const auto put = [this] (juce::Component& item, juce::Rectangle<int> box) { item.setBounds (box); surface->addAndMakeVisible (item); };
-    put (previousPreset, { 182, 13, 26, 26 });
-    put (presetMenu, { 214, 13, 232, 26 });
-    put (nextPreset, { 452, 13, 26, 26 });
-    put (savePreset, { 484, 13, 100, 26 });
-    put (openPreset, { 590, 13, 70, 26 });
-    put (mutateButton, { 666, 13, 68, 26 });
-    put (undoButton, { 740, 13, 76, 26 });
-    put (voiceBudget, { 1064, 13, 52, 26 });
-    put (dspQuality, { 1184, 13, 80, 26 });
+    put (previousPreset, { 182, 13, 24, 26 });
+    put (presetMenu, { 210, 13, 140, 26 });
+    put (nextPreset, { 354, 13, 24, 26 });
+    put (savePreset, { 384, 13, 94, 26 });
+    put (openPreset, { 482, 13, 60, 26 });
+    put (mutateButton, { 546, 13, 54, 26 });
+    put (undoButton, { 604, 13, 66, 26 });
+    put (voiceBudget, { 1084, 448, 50, 22 });
+    put (dspQuality, { 1190, 448, 72, 22 });
+
+    // The four places of the instrument.
+    struct PlaceItem { const char* label; const char* id; const char* help; int x, width; };
+    constexpr std::array<PlaceItem, 4> placeItems {{ { "SYNTHÉ", "place-synth", "Le son de SWARM : essaims, pad, filtre, courbes.", 684, 62 },
+        { "KINÉTAKT", "place-sequencer", "Le séquenceur : 15 pistes de sons, et la piste 16 joue SWARM.", 750, 74 },
+        { "MIXAGE", "place-mixer", "La table de mix, le bounce de SWARM et les boucles.", 828, 62 },
+        { "ARRANGER", "place-song", "Le morceau entier : des blocs, leurs variations et les longues courbes.", 894, 76 } }};
+    for (size_t i = 0; i < places.size(); ++i)
+    {
+        places[i].setButtonText (utf (placeItems[i].label));
+        places[i].setComponentID (placeItems[i].id);
+        places[i].setTooltip (utf (placeItems[i].help));
+        places[i].onClick = [this, i] { showView (i == 0 ? synthView : static_cast<View> (static_cast<size_t> (View::sequencer) + i - 1)); };
+        put (places[i], { placeItems[i].x, 13, placeItems[i].width, 26 });
+    }
+    put (playButton, { 984, 13, 66, 26 });
+    put (stopButton, { 1054, 13, 46, 26 });
+    put (songButton, { 1104, 13, 72, 26 });
+    put (tempo, { 1184, 13, 84, 26 });
+    playButton.setComponentID ("transport-play");
+    playButton.setTooltip (utf ("Lance le séquenceur : le pattern de Kinétakt, ou le morceau si MORCEAU est allumé."));
+    playButton.onClick = [this] { processor.studio.play (! processor.studio.isPlaying()); };
+    stopButton.setComponentID ("transport-stop");
+    stopButton.setTooltip (utf ("Arrête et revient au départ."));
+    stopButton.onClick = [this] { processor.studio.play (false); };
+    songButton.setComponentID ("transport-song");
+    songButton.setTooltip (utf ("Allumé : LECTURE joue l'arrangement. Éteint : elle joue en boucle le pattern ouvert dans Kinétakt."));
+    songButton.onClick = [this]
+    {
+        auto& studio = processor.studio;
+        if (! studio.isArranging() && studio.song().count == 0)
+            showView (View::song); // nothing to play yet: go and place the first block
+        else
+            studio.setArranging (! studio.isArranging());
+    };
+    tempo.setComponentID ("strip-tempo");
+    tempo.setSliderStyle (juce::Slider::LinearBar);
+    tempo.setRange (30.0, 300.0, 0.1);
+    tempo.setNumDecimalPlacesToDisplay (1);
+    tempo.setTextValueSuffix (" BPM");
+    tempo.setMouseDragSensitivity (500);
+    tempo.setSliderSnapsToMousePosition (false);
+    tempo.setTooltip (utf ("Tempo du morceau, des boucles et des courbes réglées en temps. Double-clic pour taper une valeur."));
+    tempo.onValueChange = [this] { processor.motion.setTempo (static_cast<float> (tempo.getValue()), processor.motion.followsHost()); };
+
     presetMenu.setComponentID ("factory-preset");
     presetMenu.setTextWhenNothingSelected ("Presets");
     presetMenu.onChange = [this]
@@ -2090,15 +2154,25 @@ SwarmEditor::SwarmEditor (SwarmProcessor& p) : juce::AudioProcessorEditor (&p), 
     };
     previousPreset.onClick = [step] { step (-1); };
     nextPreset.onClick = [step] { step (1); };
-    savePreset.onClick = [this] { choosePresetFile (true); };
-    openPreset.onClick = [this] { choosePresetFile (false); };
+    savePreset.setComponentID ("save-menu");
+    openPreset.setComponentID ("open-menu");
+    savePreset.onClick = [this] { saveMenu(); };
+    openPreset.onClick = [this] { openMenu(); };
     mutateButton.onClick = [this] { mutate(); };
     mutateButton.setComponentID ("mutate");
     mutateButton.setTooltip (utf ("Change au hasard tout ce qui n'est pas verrouillé dans MUTATOR."));
     undoButton.setComponentID ("undo-sound");
     undoButton.setTooltip (utf ("Revient au son d'avant le dernier preset ou la dernière mutation."));
-    undoButton.onClick = [this] { processor.undoSound(); timerCallback(); };
-    savePreset.setTooltip (utf ("Range le son dans Documents / ANKS Labs / SWARM. Il apparaît alors dans MES SONS."));
+    undoButton.onClick = [this]
+    {
+        if (auto* page = studioPage(); page != nullptr && view == View::song)
+            page->undo();
+        else
+            processor.undoSound();
+        timerCallback();
+    };
+    savePreset.setTooltip (utf ("Enregistre le son seul, ou tout le projet : son, pas, boucles, mixage et morceau."));
+    openPreset.setTooltip (utf ("Ouvre un son ou un projet."));
     voiceBudget.setComponentID ("voiceBudget");
     voiceBudget.setTooltip (utf ("Nombre maximal de voix. Baisse-le si l'ordinateur peine. L'unisson en utilise plusieurs par note."));
     voiceBudget.addItemList (SwarmProcessor::voiceBudgetChoices(), 1);
@@ -2140,13 +2214,104 @@ void SwarmEditor::resized()
 
 void SwarmEditor::showView (View wanted)
 {
+    if (auto* page = studioPage(); page != nullptr && wanted != view)
+        page->closed();
     view = wanted;
+    const bool synth = ! isStudio (wanted);
+    if (synth)
+        synthView = wanted == View::curves ? View::swarms : wanted;
     for (size_t i = 0; i < pages.size(); ++i)
         pages[i]->setVisible (static_cast<size_t> (wanted) == i);
+    for (size_t i = 0; i < studioPages.size(); ++i)
+        studioPages[i]->setVisible (static_cast<size_t> (wanted) == static_cast<size_t> (View::sequencer) + i);
     for (auto& tab : tabs)
+    {
+        tab->button.setVisible (synth);
         tab->button.setToggleState (tab->view == wanted, juce::dontSendNotification);
-    pages[static_cast<size_t> (wanted)]->opened();
+    }
+    for (auto* item : std::initializer_list<juce::Component*> { &voiceBudget, &dspQuality, strip.get() })
+        item->setVisible (synth);
+    surface->showSynth (synth);
+    for (size_t i = 0; i < places.size(); ++i)
+        places[i].setToggleState (i == 0 ? synth : static_cast<size_t> (wanted) == static_cast<size_t> (View::sequencer) + i - 1, juce::dontSendNotification);
+    if (auto* page = studioPage())
+        page->opened();
+    else
+        pages[static_cast<size_t> (wanted)]->opened();
+    helpText.clear();
     timerCallback();
+    surface->repaint();
+}
+
+void SwarmEditor::showPlace (StudioPage::Place place)
+{
+    using Place = StudioPage::Place;
+    showView (place == Place::synth ? synthView : place == Place::sequencer ? View::sequencer : place == Place::song ? View::song : View::mixer);
+    if (place == Place::loops)
+        openLoopList (*studioPages[1]);
+}
+
+void SwarmEditor::saveMenu()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (&theme);
+    menu.addItem (1, "Enregistrer le projet entier...");
+    menu.addItem (2, "Enregistrer le son seul...");
+    juce::Component::SafePointer<SwarmEditor> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (savePreset), [safe] (int choice)
+    {
+        if (safe != nullptr && choice > 0)
+            choice == 1 ? safe->chooseProjectFile (true) : safe->choosePresetFile (true);
+    });
+}
+
+void SwarmEditor::openMenu()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (&theme);
+    menu.addItem (1, "Ouvrir un projet...");
+    menu.addItem (2, "Ouvrir un son...");
+    menu.addSeparator();
+    menu.addItem (3, "Nouveau projet vide...");
+    juce::Component::SafePointer<SwarmEditor> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (openPreset), [safe] (int choice)
+    {
+        if (safe == nullptr || choice == 0)
+            return;
+        if (choice == 1)
+            safe->chooseProjectFile (false);
+        else if (choice == 2)
+            safe->choosePresetFile (false);
+        else
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "SWARM",
+                utf ("Vider les pas, les pistes, le mixage et l'arrangement ? Le son de SWARM reste. Ce qui n'est pas enregistré sera perdu."),
+                "Vider", "Annuler", nullptr, juce::ModalCallbackFunction::create ([safe] (int answer)
+                {
+                    if (safe != nullptr && answer == 1)
+                        safe->processor.studio.clear();
+                }));
+    });
+}
+
+void SwarmEditor::chooseProjectFile (bool save)
+{
+    const auto folder = SwarmProcessor::projectFolder();
+    folder.createDirectory();
+    presetChooser = std::make_unique<juce::FileChooser> (save ? "Enregistrer le projet SWARM" : "Ouvrir un projet SWARM",
+        save ? folder.getChildFile ("projet.swarmprojet") : folder, "*.swarmprojet");
+    const auto mode = juce::FileBrowserComponent::canSelectFiles
+                    | (save ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting : juce::FileBrowserComponent::openMode);
+    juce::Component::SafePointer<SwarmEditor> safe (this);
+    presetChooser->launchAsync (mode, [safe, save] (const juce::FileChooser& chooser)
+    {
+        if (safe == nullptr || chooser.getResults().isEmpty())
+            return;
+        const bool done = save ? safe->processor.saveProject (chooser.getResult()) : safe->processor.loadProject (chooser.getResult());
+        if (! done)
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "SWARM", save ? "Enregistrement impossible." : "Ce fichier n'est pas un projet SWARM.");
+        safe->shownSound.clear();
+        safe->timerCallback();
+    });
 }
 
 void SwarmEditor::setParameter (const char* id, float value)
@@ -2239,8 +2404,19 @@ void SwarmEditor::timerCallback()
     sequencer->refresh();
     strip->refresh();
     animation += 0.03f;
-    pages[static_cast<size_t> (view)]->refresh();
-    undoButton.setEnabled (processor.canUndoSound());
+    if (auto* page = studioPage())
+        page->refresh();
+    else
+        pages[static_cast<size_t> (view)]->refresh();
+    undoButton.setEnabled (view == View::song ? studioPage()->canUndo() : processor.canUndoSound());
+    const auto& studio = processor.studio;
+    const bool follows = processor.motion.followsHost();
+    playButton.setToggleState (studio.isPlaying(), juce::dontSendNotification);
+    playButton.setEnabled (! follows || processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
+    songButton.setToggleState (studio.isArranging(), juce::dontSendNotification);
+    tempo.setEnabled (! follows);
+    if (! tempo.isMouseButtonDown())
+        tempo.setValue (follows ? studio.getTempo() : processor.motion.getTempo(), juce::dontSendNotification);
 
     if (const auto name = processor.getSoundName(); name != shownSound)
     {

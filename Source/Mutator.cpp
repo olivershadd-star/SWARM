@@ -47,7 +47,7 @@ float Mutator::gaussian()
 juce::MemoryBlock Mutator::currentState() const
 {
     juce::MemoryBlock state;
-    processor.getStateInformation (state);
+    processor.getSoundState (state);
     return state;
 }
 

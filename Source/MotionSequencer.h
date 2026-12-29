@@ -77,6 +77,7 @@ public:
         double bpm = 0.0;
         std::optional<double> ppq;
         bool playing = true;
+        bool internal = false; // SWARM's own transport gives the position
     };
     void setTempo (float bpm, bool followHost) noexcept;
     float getTempo() const noexcept { return tempo.load (std::memory_order_relaxed); }

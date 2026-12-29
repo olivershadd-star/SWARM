@@ -1,4 +1,4 @@
-# ANKS LABS / SWARM (version 0.14.0)
+# ANKS LABS / SWARM (version 0.15.0)
 
 Un synthétiseur à deux essaims d'oscillateurs qui se frottent, se salissent et deviennent métal. Pour Windows 64 bits, en VST3 (Ableton Live) et en application autonome.
 
@@ -11,18 +11,18 @@ Un synthétiseur à deux essaims d'oscillateurs qui se frottent, se salissent et
 - **Application autonome** : télécharge le ZIP « Portable », clic droit, **Extraire tout**, puis lance `ANKS SWARM 01.exe`. Dans **Options**, choisis ta sortie son et ton clavier MIDI. Pour entendre quelque chose tout de suite, clique **ACCORD TEST** ou **PIANO**.
 - **Ableton Live** : télécharge le ZIP « VST3 », extrais-le, puis copie le dossier `ANKS SWARM 01.vst3` dans `C:\Program Files\Common Files\VST3`. Relance l'analyse des plugins dans Live.
 
-## Ce que change la 0.14.0
+## Ce que change la 0.15.0
 
-- **Des volumes justes.** Saturation, densité, caractère du filtre et métal changent la matière, presque plus le volume.
-- **La vie.** Chaque essaim est **Stable** (chaque note identique, pour les basses) ou **Vivant** (chaque oscillateur dérive, chaque note est différente).
-- **Le caractère.** Trois filtres : propre, crémeux, agressif. Le grave reste propre sous la saleté.
-- **Le métal.** Les deux essaims se modulent l'un l'autre, en anneau ou en FM, et une plaque de tôle résonne derrière.
-- **Le jeu.** Poly, mono ou lié, glissé, unisson jusqu'à 4 voix, amplitude de la molette réglable.
-- **La recherche de sons.** Le Mutator cherche à ta place, et **Capter un geste** prend le mouvement d'un son enregistré.
-- **16 presets sombres**, dans les rayons Métal et Textures.
-- **Une nouvelle interface**, aux couleurs d'ANKS Labs.
+SWARM n'est plus seulement un synthé : on peut y faire un morceau entier. Quatre boutons en haut : **SYNTHÉ**, **KINÉTAKT**, **MIXAGE**, **ARRANGER**.
 
-Les 24 premiers presets sont toujours là, avec le nouveau moteur : leur son a donc changé. Un projet fait avec une version plus ancienne garde ses réglages, mais son volume peut être différent.
+- **Kinétakt**, le même que dans MODULAR : 16 patterns de 64 pas au plus. Les pistes 1 à 15 jouent des sons, la piste 16 joue SWARM. Un pas peut aussi déplacer le pad ou n'importe quel potard.
+- **Le bounce** : enregistre SWARM sur une piste, calé sur la mesure, puis change de son et recommence. **REPRENDRE** rouvre le synthé tel qu'il était, **REBOUNCER** remplace la piste.
+- **Les boucles d'accompagnement** : un WAV ou un AIFF se cale au tempo sans changer de hauteur. On l'écoute avec le morceau avant de le poser.
+- **La table de mix** : SWARM, 15 pistes, master avec compresseur et limiteur.
+- **L'arrangement** : des blocs, des variations qui n'abîment pas l'original, une piste coupée dans un seul bloc, des courbes sur tout le morceau, et le WAV du morceau en un clic.
+- **Un fichier de projet** garde tout : son, pas, boucles, mixage et morceau.
+
+Les 41 presets sonnent exactement comme dans la 0.14.0. Tes sons et tes projets de la 0.14.0 s'ouvrent.
 
 ## Mode d'emploi
 
@@ -48,7 +48,7 @@ Dans les rayons Métal et Textures, les coins sont quatre gestes d'une même mat
 
 ![Jeu, enveloppes et espace](docs/images/jeu.png)
 
-En **LIÉ**, une note glisse vers la suivante seulement si elles se chevauchent. L'**unisson** empile les voix : à 2, chaque note en utilise deux et demande deux fois plus de calcul. **VOIX MAX**, en haut, limite le total.
+En **LIÉ**, une note glisse vers la suivante seulement si elles se chevauchent. L'**unisson** empile les voix : à 2, chaque note en utilise deux et demande deux fois plus de calcul. **VOIX MAX**, sous le volume, limite le total.
 
 ### Mutator et gestes
 
@@ -69,6 +69,53 @@ Les trois pistes restent visibles en bas. Dessine directement dedans. **LIER** p
 ![Les presets](docs/images/presets.png)
 
 Un clic charge le son et joue une note. Les flèches du clavier passent au suivant. L'étoile range un son dans les favoris. **ENREGISTRER** le place dans Documents / ANKS Labs / SWARM, et il apparaît dans **MES SONS**.
+
+## Faire un morceau
+
+**LECTURE** et **STOP** sont en haut, sur toutes les pages. **MORCEAU** éteint : LECTURE répète le pattern ouvert dans Kinétakt. **MORCEAU** allumé : elle joue l'arrangement. Le tempo, à droite, commande les pas, les boucles et les courbes réglées en temps.
+
+### Kinétakt
+
+![Kinétakt](docs/images/kinetakt.png)
+
+Un clic sur une touche du bas pose un pas. Un **clic droit** tient le pas : les potards y écrivent alors leur valeur, pour ce pas seulement. Pour la piste 16, la page **SON** montre les 8 réglages que les pas peuvent bouger, avec le pad en premier. **Clic droit sur un potard** : choisir ce qu'il pilote. Un pas peut taper sur le coin Impact du pad, et le suivant frotter.
+
+**PTN** choisit le pattern, **TRK** la piste. Sur une piste de son, **LECTURE** règle comment les pas la jouent, et la page **SRC** choisit le début et la fin : chaque pas peut lire un autre morceau de la boucle.
+
+### Boucles d'accompagnement
+
+![Les boucles](docs/images/boucles.png)
+
+Glisse un ou plusieurs WAV ou AIFF sur les pistes, ou ouvre **BOUCLES** dans MIXAGE. Un clic écoute la boucle calée au tempo, un double-clic la pose. 60 secondes au plus par boucle.
+
+SWARM lit le tempo dans le nom du fichier (« 125bpm ») ou dans le WAV. Sinon il le devine. S'il se trompe : **MOITIÉ**, **DOUBLE**, ou le nombre de **mesures**. **CALÉ** éteint : le son joue à sa vitesse, quand un pas le lance. C'est le cas d'office pour un son court, comme un kick.
+
+Sans pas dans Kinétakt, une boucle calée tourne toute seule. Avec des pas, Kinétakt la découpe et la relance. Une boucle posée pendant la lecture attend le début de son cycle. Une boucle étirée très loin de son tempo d'origine s'abîme, surtout les percussions.
+
+### Mixage et bounce
+
+![Le mixage](docs/images/mixage.png)
+
+Chaque piste a un gain d'entrée, trois bandes d'égaliseur, une place gauche-droite, **M** (coupée), **S** (seule), un fader et un niveau. Un double-clic sur un réglage le remet au neutre. **RÉGLER**, sur le master, ouvre le compresseur et le limiteur.
+
+**BOUNCE VERS PISTE** enregistre 1, 2, 4 ou 8 mesures de SWARM. Si la lecture est arrêtée, le pattern fait d'abord un tour complet pour que la boucle se referme bien. Avec **COUPER SWARM APRÈS**, SWARM se tait ensuite : rallume son **M** pour jouer un autre son. **REPRENDRE** rouvre le son et les pas du bounce, **QUITTER** revient à ce que tu faisais.
+
+### Arranger
+
+![L'arrangement](docs/images/arrangement.png)
+
+- Glisse un pattern du bas sur la ligne du temps, ou clique dessus. Tire le bord droit d'un bloc pour l'allonger. Glisse un bloc pour le déplacer.
+- **RÉUTILISER** répète le bloc choisi, et les deux restent liés. **VARIATION** le répète avec une copie libre : B devient B2.
+- Clique une case, puis **COUPER** : la piste se tait dans ce bloc seulement. Un clic droit sur la case fait pareil.
+- **COURBE LONGUE** : choisis un réglage, puis pose des points. Un clic droit sur un point l'enlève. Huit courbes au plus.
+- Double-clic sur un bloc : il s'ouvre dans Kinétakt. Clic droit : nom, longueur, couper en deux.
+- Clic dans la règle : la lecture partira de là. **Ctrl + molette** : zoom. Double-clic dans la règle : tout revoir.
+- **BOUNCE DU MORCEAU EN WAV** fabrique le fichier (24 bits) bien plus vite que la durée du morceau.
+- Sur cette page, **ANNULER** revient en arrière dans l'arrangement.
+
+### Enregistrer
+
+**ENREGISTRER** propose le projet entier ou le son seul. Les projets vont dans Documents / ANKS Labs / SWARM / Projets. Ils contiennent les boucles : tu peux déplacer ou effacer les fichiers d'origine.
 
 ## Compiler sur Windows 10/11
 
@@ -122,7 +169,7 @@ Puis lancer un nouveau scan des plugins VST3 dans Ableton Live. Avec Live Lite, 
 ## Organisation du code
 
 ```
-Source/DSP/SwarmEngine.h      moteur audio en C++17, sans JUCE
+Source/DSP/SwarmEngine.h      moteur audio, sans JUCE
 Source/DSP/Character.h        filtres qui saturent, saleté, tôle
 Source/DSP/BandLimited.h      ondes sans repliement
 Source/DSP/SpaceEffects.h     chorus et réverbération
@@ -133,16 +180,20 @@ Source/MotionSequencer.*      lecture des courbes
 Source/PluginEditor.*         interface
 Source/SequencerEditor.*      détail d'une courbe
 Source/AnksLook.*             couleurs, potards et logo ANKS Labs
-Tests/                        cinq tests, lancés à chaque compilation
+Source/Studio.*               lecture, pistes, bounce, mixage, morceau, export
+Source/Studio/                séquence, boucles, console et capture, repris de MODULAR
+Source/StudioPages.*          pages Kinétakt, Mixage et Arranger
+third_party/kinetakt/         écran et données de KINETAKT (AGPL-3.0)
+Tests/                        six tests, lancés à chaque compilation
 ```
 
 ## Dépendances et droits
 
-- **Aucun code de KICK** ou de Native Instruments n'est utilisé dans ce prototype.
-- Le moteur et l'interface créés ici sont destinés au développement privé ANKS Labs ; **ne pas supposer de licence open source** pour leur distribution.
-- **JUCE est distribué sous double licence AGPLv3/commerciale** et n'est pas inclus dans cette archive. Il existe une formule Starter gratuite sous conditions d'éligibilité. Pour distribuer un **binaire fermé**, la licence JUCE applicable doit être vérifiée, même si le plugin est gratuit. Voir https://juce.com/get-juce/ et https://github.com/juce-framework/JUCE/blob/master/LICENSE.md.
-- Le code de SWARM / 01 n'inclut ni sons, ni presets, ni ressources protégées de Native Instruments.
+- Depuis la 0.15.0, SWARM contient **KINETAKT** (ANKS Labs), sous licence **AGPL-3.0**. Le programme entier est donc distribué sous cette licence : le code source est ouvert, dans ce dépôt. Texte complet : [LICENSE](LICENSE).
+- Le séquenceur, les boucles, la console et le bounce viennent de **MODULAR** (ANKS Labs).
+- **JUCE 8** est utilisé sous sa licence AGPLv3. Il est téléchargé à la compilation et n'est pas inclus dans ce dépôt.
+- Aucun son, preset, code ou ressource de Native Instruments n'est utilisé.
 
 ## Ce qui a été vérifié
 
-Les cinq tests automatiques couvrent les volumes, la vie, le grave propre, le métal, le jeu lié, l'unisson, le Mutator, la capture de geste, les sauvegardes, tous les boutons et la place de chaque réglage à l'écran. Le chargement dans Ableton Live reste à vérifier sur ta machine.
+Les six tests automatiques couvrent le synthé, les pas, le calage des boucles, le bounce, le mixage, l'arrangement, l'export d'un morceau de 4 minutes, la synchro avec un hôte, les sauvegardes, l'usage à la souris et des changements au hasard pendant la lecture. Les 41 presets ont été comparés à la 0.14.0 : le son est identique. Le chargement dans Ableton Live reste à vérifier sur ta machine.

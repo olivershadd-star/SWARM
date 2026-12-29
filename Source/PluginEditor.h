@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "AnksLook.h"
+#include "StudioPages.h"
 #include <functional>
 
 class SequencerEditor;
@@ -16,7 +17,7 @@ public:
     void resized() override;
 
     static constexpr int designWidth = 1280, designHeight = 720;
-    enum class View { swarms, tone, playing, modulation, oscillators, mutator, library, curves };
+    enum class View { swarms, tone, playing, modulation, oscillators, mutator, library, curves, sequencer, mixer, song };
     void showView (View);
 
 private:
@@ -43,6 +44,10 @@ private:
     void choosePresetFile (bool save);
     void refreshPresetMenu();
     void mutate();
+    void showPlace (StudioPage::Place);
+    void saveMenu();
+    void openMenu();
+    void chooseProjectFile (bool save);
     void timerCallback() override;
 
     SwarmProcessor& processor;
@@ -50,6 +55,10 @@ private:
     std::unique_ptr<Surface> surface;
     std::unique_ptr<SequencerEditor> sequencer;
     std::vector<std::unique_ptr<Page>> pages;
+    std::array<std::unique_ptr<StudioPage>, 3> studioPages; // sequencer, mixer, song
+    View synthView = View::swarms;                           // the synth page to come back to
+    bool isStudio (View v) const { return v == View::sequencer || v == View::mixer || v == View::song; }
+    StudioPage* studioPage() { return isStudio (view) ? studioPages[static_cast<size_t> (view) - static_cast<size_t> (View::sequencer)].get() : nullptr; }
     std::unique_ptr<Strip> strip;
     std::vector<Knob*> knobs;
     std::vector<Choice*> choices;
@@ -59,7 +68,10 @@ private:
     std::vector<std::unique_ptr<Tab>> tabs;
     juce::ComboBox presetMenu, voiceBudget, dspQuality;
     juce::TextButton previousPreset { "<" }, nextPreset { ">" }, savePreset { "ENREGISTRER" }, openPreset { "OUVRIR" },
-                     mutateButton { "MUTER" }, undoButton { "ANNULER" };
+                     mutateButton { "MUTER" }, undoButton { "ANNULER" },
+                     playButton { "LECTURE" }, stopButton { "STOP" }, songButton { "MORCEAU" };
+    std::array<juce::TextButton, 4> places;
+    juce::Slider tempo;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> voiceAttachment, qualityAttachment;
     std::unique_ptr<juce::FileChooser> presetChooser;
     juce::Array<juce::File> userSounds;

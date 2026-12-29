@@ -547,7 +547,7 @@ void SequencerEditor::refreshStatus()
     removeNode.setEnabled (! capturing && selectedNode > 0 && selectedNode + 1 < lane.nodeCount);
     bend.setEnabled (! capturing && selectedNode + 1 < lane.nodeCount);
     grid.setEnabled (! capturing);
-    play.setButtonText (lane.playing ? "STOP" : "LECTURE");
+    play.setButtonText (lane.playing ? "STOP" : "MARCHE");
     play.setToggleState (lane.playing, juce::dontSendNotification);
     record.setToggleState (capturing, juce::dontSendNotification);
     learn.setToggleState (learning, juce::dontSendNotification);

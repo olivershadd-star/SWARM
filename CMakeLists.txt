@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
-project(ANKS_Swarm_01 VERSION 0.14.0 LANGUAGES C CXX)
+project(ANKS_Swarm_01 VERSION 0.15.0 LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
@@ -51,20 +51,32 @@ target_sources(ANKS_Swarm_01 PRIVATE
     Source/PresetLibrary.cpp
     Source/Mutator.h
     Source/Mutator.cpp
+    Source/Studio.h
+    Source/Studio.cpp
+    Source/StudioPages.h
+    Source/StudioPages.cpp
+    third_party/kinetakt/ui.cpp
+    third_party/kinetakt/sequence_facade.cpp
+    third_party/kinetakt/sequence_helpers.cpp
     Source/DSP/SwarmEngine.h
     Source/DSP/Character.h
     Source/DSP/SpaceEffects.h
     Source/DSP/BandLimited.h
 )
 
+# The Kinétakt interface keeps its own UTF-8 paths, written before char8_t.
 if (MSVC)
-    target_compile_options(ANKS_Swarm_01 PRIVATE /utf-8)
+    target_compile_options(ANKS_Swarm_01 PRIVATE /utf-8 /bigobj)
+    set_source_files_properties(third_party/kinetakt/ui.cpp PROPERTIES COMPILE_OPTIONS "/Zc:char8_t-;/wd4996;/wd4244")
+else()
+    set_source_files_properties(third_party/kinetakt/ui.cpp PROPERTIES COMPILE_OPTIONS "-fno-char8_t;-Wno-deprecated-declarations;-w")
 endif()
 
 target_compile_definitions(ANKS_Swarm_01 PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_MODAL_LOOPS_PERMITTED=1
 )
 
 target_link_libraries(ANKS_Swarm_01 PRIVATE
@@ -103,6 +115,11 @@ if (ANKS_BUILD_DSP_TESTS)
     target_include_directories(swarm_controls_test PRIVATE
         "$<TARGET_PROPERTY:ANKS_Swarm_01,INCLUDE_DIRECTORIES>")
     add_test(NAME SwarmControls COMMAND swarm_controls_test)
+    add_executable(swarm_studio_test Tests/test_studio.cpp)
+    target_link_libraries(swarm_studio_test PRIVATE ANKS_Swarm_01)
+    target_include_directories(swarm_studio_test PRIVATE
+        "$<TARGET_PROPERTY:ANKS_Swarm_01,INCLUDE_DIRECTORIES>")
+    add_test(NAME SwarmStudio COMMAND swarm_studio_test)
 
 endif()
 
