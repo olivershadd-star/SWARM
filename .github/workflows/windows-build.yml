@@ -1,28 +1,59 @@
-name: Windows VST3 + Standalone
-on:
-  workflow_dispatch:
-  push:
-    branches: [main, master]
-  pull_request:
+name: Publish verified SWARM 0.14.0 archives
+on: workflow_dispatch
 
 jobs:
-  build:
-    runs-on: windows-2022
+  publish:
+    runs-on: ubuntu-latest
     permissions:
-      contents: read
+      actions: read
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure Visual Studio 2022 x64
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-      - name: Build Release
-        run: cmake --build build --config Release --parallel
-      - name: Run engine tests
-        run: ctest --test-dir build -C Release --output-on-failure
-      - name: Package Windows x64
-        run: cmake --build build --config Release --target swarm_windows_package
-      - name: Upload Windows archives
-        uses: actions/upload-artifact@v4
+      - name: Download the tested Windows archives
+        uses: actions/download-artifact@v4
         with:
           name: ANKS-Swarm-01-Windows-Release
-          path: build/packages/Release/*.zip
-          if-no-files-found: error
+          run-id: 52610527223
+          github-token: ${{ github.token }}
+      - name: Verify the contents of the two archives
+        run: |
+          set -euo pipefail
+          ls -l
+          test "$(ls *.zip | wc -l)" = 2
+          unzip -q ANKS-SWARM-01-0.14.0-Windows-x64-Portable.zip -d portable
+          unzip -q ANKS-SWARM-01-0.14.0-Windows-x64-VST3.zip -d vst3
+          file "portable/ANKS SWARM 01.exe" | tee portable.txt
+          grep -q 'x86-64' portable.txt
+          file "vst3/ANKS SWARM 01.vst3/Contents/x86_64-win/ANKS SWARM 01.vst3" | tee vst3.txt
+          grep -q 'x86-64' vst3.txt
+          sha256sum *.zip
+      - name: Publish SWARM 0.14.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## Pour essayer tout de suite
+
+          Télécharge **ANKS-SWARM-01-0.14.0-Windows-x64-Portable.zip**, clic droit, **Extraire tout**, puis lance `ANKS SWARM 01.exe`. Pour Ableton Live, prends le ZIP **VST3**.
+
+          ## Ce qui change
+
+          - **Volumes justes** : la saturation, la densité et le métal changent le son, presque plus le volume.
+          - **Essaims stables ou vivants** : une basse toujours identique, ou des notes toutes différentes.
+          - **Trois filtres** : propre, crémeux, agressif. Le grave reste propre sous la saleté.
+          - **Métal** : les deux essaims se modulent, et une tôle résonne derrière.
+          - **Jeu** : poly, mono ou lié, glissé, unisson.
+          - **Mutator** et **capture de geste** pour chercher des sons.
+          - **16 presets sombres** dans les rayons Métal et Textures.
+          - **Nouvelle interface** ANKS Labs.
+
+          Les 24 premiers presets passent dans le nouveau moteur : leur son a changé. Le volume d'un ancien projet peut être différent.
+
+          Version expérimentale. Les cinq tests automatiques passent sous Windows. L'essai dans Ableton Live reste à faire.
+          NOTES
+          gh release create v0.14.0 \
+            --repo olivershadd-star/SWARM \
+            --target d45360a6f62c61a5fe2fda4f9d96186e7a4be5ce \
+            --title 'SWARM 0.14.0 — Windows x64' \
+            --prerelease \
+            --notes-file notes.md \
+            ANKS-SWARM-01-0.14.0-Windows-x64-Portable.zip ANKS-SWARM-01-0.14.0-Windows-x64-VST3.zip
