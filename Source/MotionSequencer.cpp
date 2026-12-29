@@ -13,7 +13,7 @@ double wrapPhase (double phase) noexcept
 }
 }
 
-static_assert (MotionSequencer::fieldCount <= 64);
+static_assert (MotionSequencer::fieldCount <= 128);
 
 MotionSequencer::MotionSequencer (const ParameterIds& parameterIds)
     : ids (parameterIds), tracks (std::make_unique<Tracks>())
@@ -178,6 +178,18 @@ void MotionSequencer::bakeSegments (Lane& lane) noexcept
     }
 }
 
+juce::String MotionSequencer::getSourceName (size_t lane, size_t scope) const
+{
+    const std::lock_guard<std::mutex> guard (editMutex);
+    return (*tracks)[hasCornerLane (lane, scope) ? scope : 0][lane].source;
+}
+
+void MotionSequencer::setSourceName (size_t lane, const juce::String& name, size_t scope)
+{
+    const std::lock_guard<std::mutex> guard (editMutex);
+    (*tracks)[scope][lane].source = name;
+}
+
 unsigned MotionSequencer::setLane (size_t lane, Lane settings, bool restart, size_t scope)
 {
     bakeSegments (settings);
@@ -188,11 +200,11 @@ unsigned MotionSequencer::setLane (size_t lane, Lane settings, bool restart, siz
     if (! settings.recorded)
         settings.curve.back() = settings.curve.front();
 
-    FieldMask seen = 0;
+    FieldMask seen;
     for (auto& route : settings.routes)
     {
         if (! juce::isPositiveAndBelow (route.field, static_cast<int> (fieldCount))
-            || (seen & fieldBit (static_cast<size_t> (route.field))) != 0)
+            || (seen & fieldBit (static_cast<size_t> (route.field))))
         {
             route.field = -1;
         }
@@ -221,7 +233,12 @@ juce::ValueTree MotionSequencer::save() const
     for (size_t scope = 0; scope < scopeCount; ++scope)
         for (size_t i = 0; i < laneCount; ++i)
             if (scope == 0 || hasCornerLane (i, scope))
-                state.addChild (saveLane ((*tracks)[scope][i].settings, i, scope), -1, nullptr);
+            {
+                auto child = saveLane ((*tracks)[scope][i].settings, i, scope);
+                if ((*tracks)[scope][i].source.isNotEmpty())
+                    child.setProperty ("source", (*tracks)[scope][i].source, nullptr);
+                state.addChild (child, -1, nullptr);
+            }
     return state;
 }
 
@@ -274,6 +291,7 @@ void MotionSequencer::restore (const juce::ValueTree& state)
               static_cast<bool> (state.getProperty ("hostSync", false)));
     auto restored = defaultLanes();
     std::array<std::array<std::optional<Lane>, laneCount>, scopeCount - 1> corners;
+    std::array<std::array<juce::String, laneCount>, scopeCount> sources;
     for (const auto& child : state)
     {
         const int index = static_cast<int> (child.getProperty ("index", -1));
@@ -281,19 +299,27 @@ void MotionSequencer::restore (const juce::ValueTree& state)
             continue;
         const auto i = static_cast<size_t> (index);
         if (child.hasType ("Lane"))
+        {
             restoreLane (child, restored[i]);
+            sources[0][i] = child["source"].toString().substring (0, 40);
+        }
         else if (child.hasType ("CornerLane"))
         {
             const int scope = static_cast<int> (child.getProperty ("scope", 0));
             Lane lane;
             if (scope > 0 && scope < static_cast<int> (scopeCount) && restoreLane (child, lane))
+            {
                 corners[static_cast<size_t> (scope - 1)][i] = lane;
+                sources[static_cast<size_t> (scope)][i] = child["source"].toString().substring (0, 40);
+            }
         }
     }
 
     for (size_t i = 0; i < laneCount; ++i)
     {
         setLane (i, restored[i], true);
+        for (size_t scope = 0; scope < scopeCount; ++scope)
+            setSourceName (i, sources[scope][i], scope);
         for (size_t scope = 1; scope < scopeCount; ++scope)
         {
             const auto& corner = corners[scope - 1][i];
@@ -346,14 +372,14 @@ void MotionSequencer::prepare (double newSampleRate) noexcept
 {
     playbackSampleRate = std::max (newSampleRate, 1.0);
     updateInterval = std::max (1, juce::roundToInt (playbackSampleRate * 0.001));
-    destinations = blockDestinations = 0;
+    destinations = blockDestinations = {};
     for (auto& scope : *tracks)
         for (auto& track : scope)
         {
             track.playback = {};
             track.displayedPhase.store (0.0f, std::memory_order_relaxed);
         }
-    playedFields.store (0, std::memory_order_release);
+    storePlayed ({});
 }
 
 void MotionSequencer::setTempo (float bpm, bool followHost) noexcept
@@ -369,7 +395,7 @@ bool MotionSequencer::beginBlock (const HostClock& host, std::optional<std::arra
     const bool transport = hostAvailable && host.ppq.has_value() && std::isfinite (*host.ppq);
     morphing = weights.has_value();
     const auto scopeLimit = morphing ? scopeCount : size_t { 1 };
-    destinations = 0;
+    destinations = {};
     for (size_t i = 0; i < laneCount; ++i)
     {
         auto& laneWeights = blockWeights[i];
@@ -423,7 +449,7 @@ bool MotionSequencer::beginBlock (const HostClock& host, std::optional<std::arra
     blockDestinations = destinations;
     monitoredField = monitorField.load (std::memory_order_acquire);
     const int touched = touchField.load (std::memory_order_acquire);
-    if (touched >= 0 && (destinations & fieldBit (static_cast<size_t> (touched))) != 0)
+    if (touched >= 0 && (destinations & fieldBit (static_cast<size_t> (touched))))
     {
         monitoredField = touched;
         monitoredPosition = touchPosition.load (std::memory_order_relaxed);
@@ -434,7 +460,7 @@ bool MotionSequencer::beginBlock (const HostClock& host, std::optional<std::arra
     }
     if (monitoredField >= 0)
         blockDestinations |= fieldBit (static_cast<size_t> (monitoredField));
-    return blockDestinations != 0;
+    return static_cast<bool> (blockDestinations);
 }
 
 void MotionSequencer::apply (anks::Patch& patch, const KnobRanges& ranges, int sample) const noexcept
@@ -446,7 +472,7 @@ void MotionSequencer::apply (anks::Patch& patch, const KnobRanges& ranges, int s
         std::array<float, fieldCount> laneStrengths {}, laneGestures {}, laneCoverage {};
         std::array<size_t, scopeCount * routeCount> recordedFields {};
         size_t recordedCount = 0;
-        FieldMask recorded = 0;
+        FieldMask recorded;
         for (size_t scope = 0; scope < scopeLimit; ++scope)
         {
             const auto& lane = (*tracks)[scope][i].playback;
@@ -462,7 +488,7 @@ void MotionSequencer::apply (anks::Patch& patch, const KnobRanges& ranges, int s
                 const auto field = static_cast<size_t> (route.field);
                 if (lane.settings.recorded)
                 {
-                    if ((recorded & fieldBit (field)) == 0)
+                    if (! (recorded & fieldBit (field)))
                         recordedFields[recordedCount++] = field;
                     recorded |= fieldBit (field);
                     const auto depth = weight * std::abs (route.depth);
@@ -489,7 +515,7 @@ void MotionSequencer::apply (anks::Patch& patch, const KnobRanges& ranges, int s
 
     for (size_t i = 0; i < fieldCount; ++i)
     {
-        if ((blockDestinations & fieldBit (i)) == 0)
+        if (! (blockDestinations & fieldBit (i)))
             continue;
         auto& value = patch.*anks::patchFields[i];
         if (static_cast<int> (i) == monitoredField)
@@ -518,19 +544,19 @@ void MotionSequencer::endBlock (int samples, const anks::Patch& patch) noexcept
                 track.displayedPhase.store (static_cast<float> (lane.phase), std::memory_order_relaxed);
             }
         }
-    if (blockDestinations != 0)
+    if (blockDestinations)
         for (size_t i = 0; i < fieldCount; ++i)
-            if ((blockDestinations & fieldBit (i)) != 0)
+            if ((blockDestinations & fieldBit (i)))
                 playedValues[i].store (patch.*anks::patchFields[i], std::memory_order_relaxed);
-    playedFields.store (blockDestinations, std::memory_order_release);
+    storePlayed (blockDestinations);
 }
 
 MotionSequencer::FieldMask MotionSequencer::readPlayback (anks::Patch& patch) const noexcept
 {
-    const auto mask = playedFields.load (std::memory_order_acquire);
-    if (mask != 0)
+    const FieldMask mask { playedLow.load (std::memory_order_acquire), playedHigh.load (std::memory_order_acquire) };
+    if (mask)
         for (size_t i = 0; i < fieldCount; ++i)
-            if ((mask & fieldBit (i)) != 0)
+            if ((mask & fieldBit (i)))
                 patch.*anks::patchFields[i] = playedValues[i].load (std::memory_order_relaxed);
     return mask;
 }

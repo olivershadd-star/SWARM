@@ -19,7 +19,16 @@ public:
     using Curve = std::array<float, intervals + 1>;
     using ParameterIds = std::array<const char*, fieldCount>;
     using KnobRanges = std::array<juce::NormalisableRange<double>, fieldCount>;
-    using FieldMask = std::uint64_t;
+    // One bit per knob. Two words, since the engine has more than 64 knobs.
+    struct FieldMask
+    {
+        std::uint64_t low = 0, high = 0;
+        constexpr FieldMask() noexcept = default;
+        constexpr FieldMask (std::uint64_t first, std::uint64_t second) noexcept : low (first), high (second) {}
+        constexpr explicit operator bool() const noexcept { return (low | high) != 0; }
+        constexpr FieldMask operator& (FieldMask other) const noexcept { return { low & other.low, high & other.high }; }
+        constexpr FieldMask& operator|= (FieldMask other) noexcept { low |= other.low; high |= other.high; return *this; }
+    };
 
     struct Route
     {
@@ -46,13 +55,19 @@ public:
     static Curve reboundCurve() noexcept;
     static void bakeSegments (Lane&) noexcept;
     static float evaluate (const Curve&, double phase) noexcept;
-    static FieldMask fieldBit (size_t field) noexcept { return FieldMask { 1 } << field; }
+    static constexpr FieldMask fieldBit (size_t field) noexcept
+    {
+        return field < 64 ? FieldMask { std::uint64_t { 1 } << field, 0 } : FieldMask { 0, std::uint64_t { 1 } << (field - 64) };
+    }
 
     Lane getLane (size_t lane, unsigned& revision, size_t scope = 0) const;
     unsigned getRevision (size_t lane, size_t scope = 0) const noexcept;
     bool hasCornerLane (size_t lane, size_t scope) const noexcept;
     unsigned setLane (size_t lane, Lane, bool restart = false, size_t scope = 0);
     void useSharedLane (size_t lane, size_t scope);
+    // Name of the sound a curve was taken from, shown next to the lane.
+    juce::String getSourceName (size_t lane, size_t scope = 0) const;
+    void setSourceName (size_t lane, const juce::String& name, size_t scope = 0);
     juce::ValueTree save() const;
     void restore (const juce::ValueTree&);
 
@@ -107,6 +122,7 @@ private:
     struct Track
     {
         Lane settings;
+        juce::String source;
         Snapshot snapshot;
         PlaybackLane playback;
         std::atomic<float> displayedPhase { 0.0f };
@@ -118,12 +134,17 @@ private:
     juce::ValueTree saveLane (const Lane&, size_t index, size_t scope) const;
     bool restoreLane (const juce::ValueTree&, Lane&) const;
     std::array<std::atomic<float>, fieldCount> playedValues {};
-    std::atomic<FieldMask> playedFields { 0 };
+    std::atomic<std::uint64_t> playedLow { 0 }, playedHigh { 0 };
+    void storePlayed (FieldMask mask) noexcept
+    {
+        playedLow.store (mask.low, std::memory_order_release);
+        playedHigh.store (mask.high, std::memory_order_release);
+    }
     std::atomic<int> monitorField { -1 };
     std::atomic<float> monitorPosition { 0.0f };
     std::atomic<int> touchField { -1 };
     std::atomic<float> touchPosition { 0.0f };
-    FieldMask destinations = 0, blockDestinations = 0;
+    FieldMask destinations, blockDestinations;
     int monitoredField = -1, updateInterval = 48;
     float monitoredPosition = 0.0f;
     double playbackSampleRate = 48000.0;

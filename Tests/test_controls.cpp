@@ -22,19 +22,30 @@ ComponentType* findControl (juce::Component& parent, const juce::String& id)
     return nullptr;
 }
 
+// Open means that every parent up to the window is shown.
+bool isOpen (const juce::Component& item, const juce::Component& window)
+{
+    for (const auto* c = &item; c != nullptr && c != &window; c = c->getParentComponent())
+        if (! c->isVisible())
+            return false;
+    return true;
+}
+
 void setParameter (SwarmProcessor& processor, const char* id, float value)
 {
     auto* parameter = processor.parameters.getParameter (id);
     parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
 }
 
-std::vector<float> render (SwarmProcessor& processor, bool withModWheel = false)
+std::vector<float> render (SwarmProcessor& processor, bool withModWheel = false, bool withBend = false)
 {
     processor.prepareToPlay (sampleRate, blockSize);
     juce::AudioBuffer<float> audio (2, blockSize);
     juce::MidiBuffer midi;
     if (withModWheel)
         midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, 110), 0);
+    if (withBend)
+        midi.addEvent (juce::MidiMessage::pitchWheel (1, 14000), 0);
     midi.addEvent (juce::MidiMessage::noteOn (1, 52, 0.85f), 0);
     midi.addEvent (juce::MidiMessage::noteOn (1, 59, 0.8f), 0);
     std::vector<float> result;
@@ -68,9 +79,18 @@ bool checkControl (const char* id)
     SwarmProcessor processor;
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
     auto* slider = findControl (*editor, id);
-    if (slider == nullptr)
-        return false;
     const juce::String name (id);
+    // These settings are played with buttons, or set by the presets themselves.
+    const bool withoutKnob = name.startsWith ("life") || name == "voiceFilter" || name == "filterMode" || name == "filterCharacter"
+                          || name == "driveShape" || name == "metalMode" || name == "soundGain";
+    if (slider == nullptr && ! withoutKnob)
+    {
+        std::cout << "No knob for " << id << '\n';
+        return false;
+    }
+    setParameter (processor, "voiceFilter", 0.0f);
+    setParameter (processor, "filterCharacter", 0.0f);
+    setParameter (processor, "lifeB", 0.0f);
     if (name.endsWith ("A") || name.endsWith ("B"))
         setParameter (processor, "mix", name.endsWith ("A") ? 0.0f : 1.0f);
 
@@ -100,12 +120,35 @@ bool checkControl (const char* id)
     if (name == "reverbDecay" || name == "reverbDamping")
         setParameter (processor, "reverbMix", 0.75f);
 
-    slider->setValue (slider->getMinimum(), juce::sendNotificationSync);
+    if (name == "filterPush")
+        setParameter (processor, "filterCharacter", 1.0f);
+    if (name.startsWith ("drive") && name != "drive")
+        setParameter (processor, "drive", 0.8f);
+    if (name == "bassSplit" || name == "bassLevel")
+    {
+        setParameter (processor, "drive", 0.8f);
+        setParameter (processor, "bassSplit", 160.0f);
+    }
+    if (name.startsWith ("metal") && name != "metalMix")
+        setParameter (processor, "metalMix", 0.7f);
+    if (name.startsWith ("plate") && name != "plateMix")
+        setParameter (processor, "plateMix", 0.7f);
+    if (name.startsWith ("unison") && name != "unison")
+        setParameter (processor, "unison", 2.0f);
+    const auto& course = processor.parameters.getParameter (id)->getNormalisableRange();
+    const auto turn = [&] (bool up)
+    {
+        if (slider != nullptr)
+            slider->setValue (up ? slider->getMaximum() : slider->getMinimum(), juce::sendNotificationSync);
+        else
+            setParameter (processor, id, up ? course.end : course.start);
+    };
+    turn (false);
     const auto lowParam = processor.parameters.getRawParameterValue (id)->load();
-    const auto low = render (processor, name == "wheelCutoff");
-    slider->setValue (slider->getMaximum(), juce::sendNotificationSync);
+    const auto low = render (processor, name == "wheelCutoff", name == "bendRange");
+    turn (true);
     const auto highParam = processor.parameters.getRawParameterValue (id)->load();
-    const auto high = render (processor, name == "wheelCutoff");
+    const auto high = render (processor, name == "wheelCutoff", name == "bendRange");
 
     const auto relativeDifference = rms (low, &high) / std::max (rms (low), rms (high));
     std::cout << "LIVE " << id << " " << lowParam << " -> "
@@ -120,9 +163,9 @@ bool checkFactorySounds()
     auto processor = std::make_unique<SwarmProcessor>();
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
     auto* menu = findControl<juce::ComboBox> (*editor, "factory-preset");
-    if (menu == nullptr || menu->getNumItems() != 25)
+    if (menu == nullptr || menu->getNumItems() < 41)
         return false;
-    for (int id = 2; id <= 25; ++id)
+    for (int id = 1; id <= 41; ++id)
     {
         menu->setSelectedId (id, juce::sendNotificationSync);
         const auto audio = render (*processor);
@@ -240,8 +283,7 @@ bool checkMorphMotion()
     const bool reverted = ! motion.hasCornerLane (0, 1);
     rebound->onClick();
     shared->onClick();
-    bool passed = pad->isVisible() && pad->getWidth() < 100
-        && inherits && forked && reverted && ! motion.hasCornerLane (0, 1);
+    bool passed = inherits && forked && reverted && ! motion.hasCornerLane (0, 1);
 
     // Every corner has the same base sound here, so all audible differences
     // come from the selected sequencer routes.
@@ -463,14 +505,195 @@ bool checkMotionSequencer()
 }
 }
 
+namespace
+{
+bool report (const char* name, bool passed)
+{
+    std::cout << (passed ? "ok     " : "ECHEC  ") << name << '\n';
+    return passed;
+}
+
+bool checkMutator()
+{
+    auto processor = std::make_unique<SwarmProcessor>();
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
+    processor->loadFactoryPreset (7);
+    const auto start = processor->getLivePatch();
+    const auto startScene = processor->getScene (3);
+    auto& mutator = processor->mutator;
+    mutator.locked[Mutator::swarmA] = mutator.locked[Mutator::envelopes] = mutator.locked[Mutator::filter] = true;
+    bool lockedStill = true, moved = false;
+    double quietest = 1.0e9, loudest = 0.0;
+    for (int i = 0; i < 12; ++i)
+    {
+        mutator.mutate (0.8f);
+        const auto now = processor->getLivePatch();
+        const auto scene = processor->getScene (3);
+        for (size_t field = 0; field < anks::patchFields.size(); ++field)
+        {
+            const auto member = anks::patchFields[field];
+            const int block = Mutator::blockOf (field);
+            const bool same = std::abs (now.*member - start.*member) < 0.002f * std::max (1.0f, std::abs (start.*member));
+            const bool sceneSame = std::abs (scene.*member - startScene.*member) < 0.002f * std::max (1.0f, std::abs (startScene.*member));
+            if (block == Mutator::swarmA || block == Mutator::envelopes || block == Mutator::filter)
+                lockedStill = lockedStill && same && sceneSame;
+            else if (block >= 0)
+                moved = moved || ! same;
+        }
+        const auto level = rms (render (*processor));
+        quietest = std::min (quietest, level);
+        loudest = std::max (loudest, level);
+    }
+    bool passed = report ("Mutator : ce qui est verrouille ne bouge pas", lockedStill);
+    passed = report ("Mutator : le reste bouge", moved) && passed;
+    std::cout << "Mutator levels: " << quietest << " .. " << loudest << '\n';
+    passed = report ("Mutator : aucun essai muet", quietest > 0.002) && passed;
+    passed = report ("Mutator : historique limite a 8", mutator.getTrials().size() == Mutator::historySize && mutator.getTrials()[0].number == 0) && passed;
+
+    mutator.keep();
+    const auto kept = processor->getLivePatch();
+    mutator.mutate (0.9f);
+    mutator.discard();
+    const auto back = processor->getLivePatch();
+    passed = report ("Mutator : JETER revient au son garde", std::abs (back.drive - kept.drive) < 0.001f && std::abs (back.mix - kept.mix) < 0.001f
+                     && std::abs (back.metalMix - kept.metalMix) < 0.001f) && passed;
+    mutator.select (0);
+    passed = report ("Mutator : le depart est retrouve", std::abs (processor->getLivePatch().drive - start.drive) < 0.001f
+                     && std::abs (processor->getLivePatch().detuneB - start.detuneB) < 0.02f) && passed;
+
+    processor->loadFactoryPreset (4);
+    const auto before = processor->getLivePatch();
+    setParameter (*processor, "voiceBudget", 1.0f);
+    processor->loadFactoryPreset (30);
+    processor->undoSound();
+    passed = report ("ANNULER revient au preset d'avant", std::abs (processor->getLivePatch().cutoff - before.cutoff) < 1.0f
+                     && processor->getSoundName() == "Train de scies" && processor->getVoiceBudget() == 2) && passed;
+    return passed;
+}
+
+bool checkGestureAndFiles()
+{
+    const auto folder = juce::File::createTempFile ("swarm");
+    folder.createDirectory();
+    const auto wav = folder.getChildFile ("porte.wav");
+    constexpr int rate = 22050, length = rate * 2;
+    {
+        juce::AudioBuffer<float> audio (1, length);
+        double phase = 0.0;
+        for (int i = 0; i < length; ++i)
+        {
+            // Two knocks. The pitch rises from beginning to end.
+            const double t = static_cast<double> (i) / rate;
+            const double knock = std::exp (-6.0 * t) + (t > 1.0 ? 0.7 * std::exp (-6.0 * (t - 1.0)) : 0.0);
+            phase += juce::MathConstants<double>::twoPi * (200.0 + 2000.0 * t) / rate;
+            audio.setSample (0, i, static_cast<float> (0.8 * knock * std::sin (phase)));
+        }
+        std::unique_ptr<juce::OutputStream> stream (wav.createOutputStream());
+        const auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate).withNumChannels (1).withBitsPerSample (16));
+        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, length))
+            return false;
+    }
+    const auto reading = gesture::read (wav);
+    if (! reading.has_value())
+        return report ("Geste : lecture du WAV", false);
+    const auto at = [&] (float seconds) { return reading->volume[static_cast<size_t> (seconds / reading->seconds * 2048.0f)]; };
+    bool passed = report ("Geste : duree", reading->seconds > 1.6f && reading->seconds < 2.02f);
+    passed = report ("Geste : volume suit les deux chocs", at (0.03f) > 0.75f && at (0.9f) < 0.3f && at (1.03f) > 0.6f && at (1.7f) < 0.35f) && passed;
+    passed = report ("Geste : brillance monte", reading->brightness[60] < 0.35f && reading->brightness[1500] > 0.7f) && passed;
+    passed = report ("Geste : un fichier faux est refuse", ! gesture::read (folder.getChildFile ("rien.wav")).has_value()) && passed;
+
+    auto processor = std::make_unique<SwarmProcessor>();
+    processor->loadFactoryPreset (33);
+    unsigned revision = 0;
+    auto lane = processor->motion.getLane (1, revision);
+    lane.curve = reading->volume;
+    lane.recorded = lane.playing = true;
+    lane.routes[0] = { static_cast<int> (SwarmProcessor::fieldIndex ("plateMix")), 0.8f };
+    processor->motion.setLane (1, lane, true);
+    processor->motion.setSourceName (1, reading->name);
+    const auto file = folder.getChildFile ("Mon frottement.swarm");
+    passed = report ("Son : enregistrement", processor->saveSound (file)) && passed;
+    auto other = std::make_unique<SwarmProcessor>();
+    passed = report ("Son : ouverture", other->loadSound (file)) && passed;
+    passed = report ("Son : nom, coins, geste et pad reviennent", other->getSoundName() == "Mon frottement" && other->getCornerName (0) == "IMPACT"
+                     && other->motion.getSourceName (1) == "porte.wav" && other->motion.getLane (1, revision).routes[0].field == lane.routes[0].field
+                     && std::abs (other->getEffectivePatch().metalMix - processor->getEffectivePatch().metalMix) < 0.0001f) && passed;
+    const auto sound = render (*processor), again = render (*other);
+    std::cout << "Reopened difference " << rms (sound, &again) / rms (sound) << '\n';
+    passed = report ("Son : identique apres reouverture", rms (sound, &again) < 0.0001) && passed;
+    folder.deleteRecursively();
+    return passed;
+}
+
+bool checkButtons()
+{
+    auto processor = std::make_unique<SwarmProcessor>();
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
+    const auto press = [&] (const char* id)
+    {
+        auto* button = findControl<juce::Button> (*editor, id);
+        if (button == nullptr || ! button->onClick)
+        {
+            std::cout << "Missing button " << id << '\n';
+            return false;
+        }
+        button->onClick();
+        return true;
+    };
+    bool passed = press ("lifeA-2") && press ("filterCharacter-3") && press ("driveShape-3") && press ("metal-2") && press ("voiceMode-3");
+    const auto p = processor->getLivePatch();
+    passed = report ("Boutons : vivant, agressif, pliee, FM, lie", passed && p.lifeA > 0.5f && p.filterCharacter > 0.99f && p.driveShape > 0.99f
+                     && p.metalMode > 0.99f && p.metalMix > 0.3f && processor->parameters.getRawParameterValue ("voiceMode")->load() > 1.5f);
+    passed = press ("lifeA-1") && press ("metal-3") && passed;
+    passed = report ("Boutons : stable, metal coupe", processor->getLivePatch().lifeA < 0.001f && processor->getLivePatch().metalMix < 0.001f) && passed;
+
+    // The same buttons in MORPH, then on a single corner.
+    setParameter (*processor, "morphOn", 1.0f);
+    setParameter (*processor, "morphX", 0.5f);
+    setParameter (*processor, "morphY", 0.5f);
+    passed = press ("filterCharacter-3") && passed;
+    passed = report ("Boutons : en MORPH", processor->getEffectivePatch().filterCharacter > 0.99f && processor->getScene (0).filterCharacter < 0.01f) && passed;
+    passed = press ("reset-morph-trims") && press ("edit-corner") && press ("corner-C") && press ("filterCharacter-2") && passed;
+    passed = report ("Boutons : sur un seul coin", std::abs (processor->getScene (2).filterCharacter - 0.5f) < 0.01f && processor->getScene (1).filterCharacter < 0.01f) && passed;
+
+    // Every page opens at every size and keeps its controls inside.
+    bool inside = true;
+    for (const auto* page : { "show-morpher", "show-filter", "show-playing", "show-modulation", "show-oscillators", "show-mutator", "show-presets", "show-sequencer" })
+    {
+        passed = press (page) && passed;
+        std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+        {
+            for (auto* child : c.getChildren())
+                if (child->isVisible() && dynamic_cast<juce::Viewport*> (&c) == nullptr)
+                {
+                    if (dynamic_cast<juce::Button*> (child) != nullptr || dynamic_cast<juce::Slider*> (child) != nullptr || dynamic_cast<juce::ComboBox*> (child) != nullptr)
+                        if (! c.getLocalBounds().contains (child->getBounds()) || child->getWidth() < 12)
+                        {
+                            inside = false;
+                            std::cout << "Outside on " << page << ": " << child->getComponentID() << ' ' << child->getBounds().toString() << '\n';
+                        }
+                    visit (*child);
+                }
+        };
+        visit (*editor);
+    }
+    return report ("Interface : rien ne deborde", inside) && passed;
+}
+}
+
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI juce;
-    bool passed = checkMotionSequencer() && checkFactorySounds() && checkOscillatorEditor() && checkSequencerClock();
+    const bool newFeatures = [] { const bool a = checkMutator(), b = checkGestureAndFiles(), c = checkButtons(); return a && b && c; }();
+    bool passed = newFeatures;
+    passed = report ("Courbes", checkMotionSequencer()) && report ("Sons d'usine", checkFactorySounds()) && report ("Oscillateurs", checkOscillatorEditor()) && report ("Tempo", checkSequencerClock()) && passed;
     passed = checkMorphMotion() && passed;
     for (const auto* id : SwarmProcessor::patchParameterIds)
     {
-        passed = checkControl (id) && passed;
+        const bool alive = checkControl (id);
+        if (! alive)
+            report (id, false);
+        passed = alive && passed;
     }
     {
         SwarmProcessor controls;
@@ -486,11 +709,9 @@ int main()
         passed = passed && std::abs (potMidpoint - std::sqrt (0.05 * 12.0)) < 0.001
                  && std::abs (hostRate->convertFrom0to1 (0.5f) - 6.025f) < 0.001f
                  && std::abs (rateDial->getDoubleClickReturnValue() - 0.4) < 0.001
-                 && rateDial->getParentComponent()->isVisible()
-                 && ! delayTime->getParentComponent()->isVisible();
+                 && ! isOpen (*rateDial, *editor) && ! isOpen (*delayTime, *editor);
         delay->onClick();
-        passed = passed && delayTime->getParentComponent()->isVisible()
-                 && ! rateDial->getParentComponent()->isVisible();
+        passed = passed && isOpen (*delayTime, *editor) && ! isOpen (*rateDial, *editor);
 
         voices->setSelectedId (6, juce::sendNotificationSync);
         controls.prepareToPlay (sampleRate, blockSize);
@@ -636,10 +857,13 @@ int main()
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     std::unique_ptr<juce::AudioProcessorEditor> standaloneEditor (standalone.createEditor());
     standalone.prepareToPlay (sampleRate, blockSize);
-    bool keyboardVisible = false;
-    for (auto* component : standaloneEditor->getChildren())
-        if (dynamic_cast<juce::MidiKeyboardComponent*> (component) != nullptr)
-            keyboardVisible = component->isVisible() && ! component->getBounds().isEmpty();
+    auto* piano = findControl<juce::TextButton> (*standaloneEditor, "show-piano");
+    auto* keys = findControl<juce::MidiKeyboardComponent> (*standaloneEditor, "keyboard");
+    if (piano == nullptr || keys == nullptr)
+        return 1;
+    piano->setToggleState (true, juce::dontSendNotification);
+    piano->onClick();
+    const bool keyboardVisible = isOpen (*keys, *standaloneEditor) && ! keys->getBounds().isEmpty();
 
     juce::AudioBuffer<float> audio (2, blockSize);
     juce::MidiBuffer midi;
@@ -663,6 +887,9 @@ int main()
         standalone.processBlock (audio, midi);
     const auto chordPeak = audio.getMagnitude (0, blockSize);
     std::cout << "Standalone chord signal peak: " << chordPeak << '\n';
+    report ("Reglages et memoire", passed);
+    report ("Standalone : piano visible", keyboardVisible);
+    report ("Standalone : silence sans note", silentWithoutInput);
     return passed && keyboardVisible && silentWithoutInput && keyboardPeak > 0.01f
            && chordPeak > 0.01f ? 0 : 1;
 }

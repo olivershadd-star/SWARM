@@ -6,6 +6,7 @@
 
 #include "BandLimited.h"
 #include "SpaceEffects.h"
+#include "Character.h"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -18,6 +19,8 @@ constexpr int maxPolyphony = 16;
 constexpr int defaultPolyphony = 8;
 inline constexpr std::array<int, 6> voiceBudgets { 1, 2, 4, 8, 12, 16 };
 constexpr int oscillatorsPerSwarm = 7;
+constexpr float voiceScale = 0.5f;
+constexpr float outputScale = 1.5f;
 
 inline float clamp01 (float x) noexcept { return std::clamp (x, 0.0f, 1.0f); }
 inline float lerp (float a, float b, float x) noexcept { return a + (b - a) * x; }
@@ -65,10 +68,27 @@ struct Patch
     float routeDepth1 = 0.0f, routeDepth2 = 0.0f;
     float chorusMix = 0.0f, chorusRate = 0.62f, chorusDepth = 0.48f;
     float reverbMix = 0.0f, reverbDecay = 1.7f, reverbDamping = 0.54f;
+
+    // 0.14. The values below are neutral so that older projects open unchanged.
+    float lifeA = 0.0f, lifeB = 0.0f;             // 0 stable, 1 alive
+    float filterCharacter = 0.0f;                 // 0 clean, 0.5 creamy, 1 aggressive
+    float filterPush = 0.0f;
+    float bassSplit = 20.0f, bassLevel = 0.0f;    // Hz (20 = off), dB
+    float driveShape = 0.0f, driveBite = 0.0f;    // 0 soft, 0.5 hard, 1 folded
+    float driveMix = 1.0f, driveTone = 18000.0f;  // Hz (18000 = off)
+    float metalMix = 0.0f, metalMode = 0.0f;      // 0 ring, 1 FM
+    float metalRatio = 1.41f, metalDecay = 8.0f;  // seconds (8 = held)
+    float plateMix = 0.0f, plateSize = 0.5f, plateDecay = 1.2f;
+    float glide = 0.0f;                           // seconds
+    float unison = 1.0f, unisonDetune = 9.0f, unisonWidth = 0.6f;
+    float bendRange = 2.0f, velocityLevel = 0.72f;
+    float soundGain = 0.0f;                       // dB, evens out one sound against another
 };
 
+enum class VoiceMode { poly, mono, legato };
+
 // Append fields to preserve the indexes in existing scenes.
-inline constexpr std::array<float Patch::*, 56> patchFields {
+inline constexpr std::array<float Patch::*, 80> patchFields {
     &Patch::detuneA, &Patch::widthA, &Patch::motionA,
     &Patch::detuneB, &Patch::widthB, &Patch::motionB,
     &Patch::mix, &Patch::cutoff, &Patch::resonance, &Patch::drive, &Patch::attack, &Patch::release, &Patch::output,
@@ -80,7 +100,13 @@ inline constexpr std::array<float Patch::*, 56> patchFields {
     &Patch::decay, &Patch::sustain, &Patch::voiceFilter, &Patch::filterDecay, &Patch::filterEnv,
     &Patch::filterMode, &Patch::keyTrack, &Patch::spreadA, &Patch::panMotionA, &Patch::ampMotionA,
     &Patch::spreadB, &Patch::panMotionB, &Patch::ampMotionB, &Patch::routeDepth1, &Patch::routeDepth2,
-    &Patch::chorusMix, &Patch::chorusRate, &Patch::chorusDepth, &Patch::reverbMix, &Patch::reverbDecay, &Patch::reverbDamping
+    &Patch::chorusMix, &Patch::chorusRate, &Patch::chorusDepth, &Patch::reverbMix, &Patch::reverbDecay, &Patch::reverbDamping,
+    &Patch::lifeA, &Patch::lifeB, &Patch::filterCharacter, &Patch::filterPush,
+    &Patch::bassSplit, &Patch::bassLevel, &Patch::driveShape, &Patch::driveBite, &Patch::driveMix, &Patch::driveTone,
+    &Patch::metalMix, &Patch::metalMode, &Patch::metalRatio, &Patch::metalDecay,
+    &Patch::plateMix, &Patch::plateSize, &Patch::plateDecay,
+    &Patch::glide, &Patch::unison, &Patch::unisonDetune, &Patch::unisonWidth, &Patch::bendRange, &Patch::velocityLevel,
+    &Patch::soundGain
 };
 
 inline float swarmCenterGain (float center) noexcept { return 0.02f + 1.96f * center; }
@@ -99,6 +125,9 @@ inline Patch interpolateScenes (const std::array<Patch, 4>& s, float x, float y)
     Patch p;
     for (const auto field : patchFields)
         p.*field = w[0] * s[0].*field + w[1] * s[1].*field + w[2] * s[2].*field + w[3] * s[3].*field;
+    for (const auto field : { &Patch::bassSplit, &Patch::driveTone })
+        p.*field = std::exp (w[0] * std::log (std::max (s[0].*field, 10.0f)) + w[1] * std::log (std::max (s[1].*field, 10.0f))
+                           + w[2] * std::log (std::max (s[2].*field, 10.0f)) + w[3] * std::log (std::max (s[3].*field, 10.0f)));
     p.cutoff = std::exp (w[0] * std::log (std::max (s[0].cutoff, 10.0f))
                        + w[1] * std::log (std::max (s[1].cutoff, 10.0f))
                        + w[2] * std::log (std::max (s[2].cutoff, 10.0f))
@@ -133,7 +162,6 @@ public:
         tables = &BandLimitedTables::shared();
         smoothingLength = static_cast<int> (sampleRate * 0.18f);
         stealFade = -std::expm1 (-1.0f / (sampleRate * 0.0015f));
-        previousDriveInput.fill (0.0f);
         wheelCurrent = wheelTarget = 0.0f;
         smoothedQuality = qualityMixTarget;
         cutoffForHeadroom = -1.0f;
@@ -144,20 +172,28 @@ public:
         smoothingAlpha = 1.0f - std::exp (-1.0f / (0.012f * static_cast<float> (sampleRate)));
         levelSmoothingAlpha = -std::expm1 (-1.0f / (0.004f * static_cast<float> (sampleRate)));
         allNotesOff();
-        ic1[0] = ic1[1] = ic2[0] = ic2[1] = 0.0f;
         filterUpdateCountdown = 0;
-        cachedAttack = cachedRelease = cachedDecay = cachedFilterDecay = cachedDrive = -1.0f;
-        cachedResonance = -1.0f;
+        cachedAttack = cachedRelease = cachedDecay = cachedFilterDecay = cachedMetalDecay = -1.0f;
         lfoPhase = 0.0f;
         delayWrite = 0;
         const auto capacity = static_cast<size_t> (sampleRate * 0.8) + 4;
         delayLeft.assign (capacity, 0.0f);
         delayRight.assign (capacity, 0.0f);
         space.prepare (sampleRate);
+        dirt.prepare (sampleRate);
+        plate.prepare (sampleRate);
+        globalFilter = {};
+        random.seed (0x51A7C0DEu);
+        heldCount = 0;
+        lastPitch = -1.0f;
+        dcIn.fill (0.0f);
+        dcOut.fill (0.0f);
+        bankCache = {};
         current = target;
         oscillatorCurrent = oscillatorTargets;
         oscillatorRamp = 0;
         smoothingRemaining = 0;
+        bendPosition.fill (0.0f);
         pitchFactor.fill (1.0f);
     }
 
@@ -199,6 +235,16 @@ public:
         qualityMixTarget = quality == Quality::precise ? 1.0f : 0.0f;
     }
 
+    void setVoiceMode (VoiceMode mode) noexcept
+    {
+        if (mode == voiceMode)
+            return;
+        voiceMode = mode;
+        heldCount = 0;
+        for (int i = 0; i < activeCount; ++i)
+            voicePool[static_cast<size_t> (activeVoices[static_cast<size_t> (i)])].held = false;
+    }
+
     float getFilterCutoff() const noexcept { return filterCutoff; }
 
     void setVoiceLimit (int voices) noexcept
@@ -221,62 +267,66 @@ public:
         velocity = clamp01 (velocity);
         if (velocity <= 0.0f) { noteOff (midiNote, midiChannel); return; }
 
-        int selected = 0;
-        if (activeCount < voiceLimit)
+        if (voiceMode != VoiceMode::poly)
         {
-            while (voicePool[static_cast<size_t> (selected)].active)
-                ++selected;
-            // Keep accumulation order independent of voice removal and slot reuse.
-            auto end = activeVoices.begin() + activeCount;
-            const auto insert = std::lower_bound (activeVoices.begin(), end, selected);
-            std::move_backward (insert, end, end + 1);
-            *insert = selected;
-            ++activeCount;
-        }
-        else
-        {
-            selected = activeVoices[static_cast<size_t> (selectVoiceToSteal())];
-            retireVoice (voicePool[static_cast<size_t> (selected)]);
-        }
-
-        auto& v = voicePool[static_cast<size_t> (selected)];
-        v = Voice {};
-        v.active = true;
-        v.held = true;
-        v.note = midiNote;
-        v.channel = channel;
-        v.serial = ++noteSerial;
-        v.variation = 2.0f * static_cast<float> ((v.serial * 73u) % 257u) / 256.0f - 1.0f;
-        v.baseFrequency = 440.0f * std::exp2 ((static_cast<float> (midiNote) - 69.0f) / 12.0f);
-        v.velocity = velocity;
-        v.lfoPhase = static_cast<float> ((midiNote * 31 + selected * 19) % 127) / 127.0f;
-        // Deterministic phase offsets preserve a repeatable stereo image.
-        for (int b = 0; b < 2; ++b)
-            for (int o = 0; o < oscillatorsPerSwarm; ++o)
+            const bool overlapping = heldCount > 0;
+            forgetHeld (midiNote, channel);
+            if (heldCount == static_cast<int> (heldNotes.size()))
             {
-                auto& osc = v.osc[b][o];
-                const float seed = static_cast<float> ((midiNote * 17 + selected * 29 + b * 37 + o * 71) % 997) / 997.0f;
-                osc.phase = seed;
-                osc.motionPhase = seed * 0.73f + static_cast<float> (o) / static_cast<float> (oscillatorsPerSwarm);
-                osc.motionPhase -= std::floor (osc.motionPhase);
+                std::move (heldNotes.begin() + 1, heldNotes.end(), heldNotes.begin());
+                --heldCount;
             }
+            heldNotes[static_cast<size_t> (heldCount++)] = { midiNote, channel, velocity };
+            const bool legato = voiceMode == VoiceMode::legato;
+            // One note at a time: its voices are kept, so phases and filters never jump.
+            if (monoGroup != 0 && groupSounds (monoGroup) && (! legato || overlapping))
+            {
+                retarget (midiNote, channel, velocity, ! legato || ! overlapping, true);
+                return;
+            }
+            releaseAll();
+            startNote (midiNote, channel, velocity, ! legato);
+            monoGroup = groupSerial;
+            return;
+        }
+        startNote (midiNote, channel, velocity, true);
     }
 
     void noteOff (int midiNote, int midiChannel = 1) noexcept
     {
         const int channel = std::clamp (midiChannel, 1, 16) - 1;
-        Voice* oldest = nullptr;
+        if (voiceMode != VoiceMode::poly)
+        {
+            const bool wasPlaying = heldCount > 0 && heldNotes[static_cast<size_t> (heldCount - 1)].note == midiNote
+                                    && heldNotes[static_cast<size_t> (heldCount - 1)].channel == channel;
+            forgetHeld (midiNote, channel);
+            if (wasPlaying && heldCount > 0)
+            {
+                const auto& back = heldNotes[static_cast<size_t> (heldCount - 1)];
+                retarget (back.note, back.channel, back.velocity, false, true);
+                return;
+            }
+        }
+        const Voice* oldest = nullptr;
         for (int i = 0; i < activeCount; ++i)
         {
-            auto& v = voicePool[static_cast<size_t> (activeVoices[static_cast<size_t> (i)])];
+            const auto& v = voicePool[static_cast<size_t> (activeVoices[static_cast<size_t> (i)])];
             if (v.held && v.note == midiNote && v.channel == channel
-                && (oldest == nullptr || v.serial < oldest->serial))
+                && (oldest == nullptr || v.group < oldest->group))
                 oldest = &v;
         }
         if (oldest != nullptr)
         {
-            oldest->held = false;
-            oldest->sustained = sustainPedal[static_cast<size_t> (channel)];
+            const auto group = oldest->group;
+            for (int i = 0; i < activeCount; ++i)
+            {
+                auto& v = voicePool[static_cast<size_t> (activeVoices[static_cast<size_t> (i)])];
+                if (v.group == group && v.held)
+                {
+                    v.held = false;
+                    v.sustained = sustainPedal[static_cast<size_t> (channel)];
+                }
+            }
         }
     }
 
@@ -296,7 +346,8 @@ public:
     void setPitchBend (int value, int midiChannel = 1) noexcept
     {
         const auto channel = static_cast<size_t> (std::clamp (midiChannel, 1, 16) - 1);
-        pitchFactor[channel] = std::exp2 (((std::clamp (value, 0, 16383) - 8192) / 8192.0f) * (2.0f / 12.0f));
+        bendPosition[channel] = (std::clamp (value, 0, 16383) - 8192) / 8192.0f;
+        pitchFactor[channel] = std::exp2 (bendPosition[channel] * current.bendRange / 12.0f);
     }
 
     void setModWheel (int value) noexcept
@@ -306,6 +357,8 @@ public:
 
     void allNotesOff (int midiChannel = 0) noexcept
     {
+        heldCount = 0;
+        monoGroup = 0;
         if (midiChannel == 0)
         {
             activeCount = 0;
@@ -396,6 +449,18 @@ public:
         const std::array<float, 2> routeDepth { current.routeDepth1, current.routeDepth2 };
         const bool useRoutes = std::abs (routeDepth[0]) + std::abs (routeDepth[1]) > 0.0001f;
         const bool toneActive = filterVoices || useRoutes;
+        if (current.metalDecay != cachedMetalDecay)
+        {
+            cachedMetalDecay = current.metalDecay;
+            metalDecayCoef = current.metalDecay >= 7.9f ? 0.0f
+                : -std::expm1 (-1.0f / (std::max (0.01f, current.metalDecay) * sampleRate));
+        }
+        const bool metalActive = current.metalMix > 0.0001f;
+        const float metalDry = metalActive ? std::cos (current.metalMix * static_cast<float> (pi) * 0.5f) : 1.0f;
+        const float metalWet = metalActive ? std::sin (current.metalMix * static_cast<float> (pi) * 0.5f) : 0.0f;
+        updateBankCache (0, current.densityA, current.centerA);
+        updateBankCache (1, current.densityB, current.centerB);
+        const float lifeAmount = std::max (current.lifeA, current.lifeB);
         const bool oscillatorModulation = activeCount != 0
             && (current.lfoMix != 0.0f || current.lfoShape != 0.0f || current.lfoDetune != 0.0f);
         const float commonLfo = oscillatorModulation ? lfo (lfoPhase) : 0.0f;
@@ -405,20 +470,30 @@ public:
             const auto index = static_cast<size_t> (activeVoices[static_cast<size_t> (vi)]);
             auto& v = voicePool[index];
             const bool isHeld = v.held || v.sustained;
+            const float pace = 1.0f + 0.10f * lifeAmount * v.paceVariation;
             if (isHeld)
             {
                 const bool legacy = current.sustain >= 0.99999f;
                 const auto level = legacy || v.attacking ? 1.0f : current.sustain;
-                v.envelope += (level - v.envelope) * (legacy || v.attacking ? attackCoef : decayCoef);
+                v.envelope += (level - v.envelope) * std::min (1.0f, (legacy || v.attacking ? attackCoef : decayCoef) * pace);
                 if (v.envelope >= 0.95f)
                     v.attacking = false;
             }
             else
             {
-                v.envelope -= v.envelope * releaseCoef;
+                v.envelope -= v.envelope * std::min (1.0f, releaseCoef * pace);
             }
             const auto tone = toneActive ? v.toneEnvelope : 0.0f;
-            v.toneEnvelope -= v.toneEnvelope * filterDecayCoef;
+            v.toneEnvelope -= v.toneEnvelope * std::min (1.0f, filterDecayCoef * pace);
+            v.metalEnvelope -= v.metalEnvelope * metalDecayCoef;
+            if (lifeAmount > 0.0f && --v.driftCountdown <= 0)
+                updateDrift (v);
+            if (v.glideRemaining > 0)
+            {
+                v.baseFrequency *= v.glideRatio;
+                if (--v.glideRemaining == 0)
+                    v.baseFrequency = v.targetFrequency;
+            }
             if (! isHeld && v.envelope < 0.00008f)
             {
                 removeActiveVoice (vi);
@@ -428,7 +503,8 @@ public:
             float mix = current.mix;
             float detuneA = current.detuneA, detuneB = current.detuneB;
             float shapeA = current.shapeA, shapeB = current.shapeB;
-            float noteLfo = 0.0f, cutoffOffset = 0.0f, pulseOffset = 0.0f;
+            float noteLfo = 0.0f, pulseOffset = 0.0f;
+            float cutoffOffset = 0.09f * lifeAmount * v.cutoffVariation;
             if ((oscillatorModulation && current.lfoPoly > 0.0f) || useRoutes)
             {
                 advancePhase (v.lfoPhase, lfoStep);
@@ -473,17 +549,28 @@ public:
                 }
             }
 
-            const float frequency = v.baseFrequency * pitchFactor[static_cast<size_t> (v.channel)];
+            const float frequency = v.baseFrequency * pitchFactor[static_cast<size_t> (v.channel)] * v.unisonRatio;
             float aL = 0.0f, aR = 0.0f, bL = 0.0f, bR = 0.0f;
             renderBank (v.osc[0], frequency * pitchA, detuneA, current.widthA, current.motionA,
                         current.densityA, clamp01 (shapeA), current.centerA, std::clamp (current.pulseA + pulseOffset, 0.08f, 0.92f),
-                        current.spreadA, current.panMotionA, current.ampMotionA, aL, aR, 0, mix < 1.0f);
+                        current.spreadA, current.panMotionA, current.ampMotionA, aL, aR, 0, mix < 1.0f || metalActive,
+                        current.lifeA, v.commonDrift[0]);
             renderBank (v.osc[1], frequency * pitchB, detuneB, current.widthB, current.motionB,
                         current.densityB, clamp01 (shapeB), current.centerB, std::clamp (current.pulseB + pulseOffset, 0.08f, 0.92f),
-                        current.spreadB, current.panMotionB, current.ampMotionB, bL, bR, 1, mix > 0.0f);
-            const float gain = v.envelope * (0.28f + 0.72f * v.velocity);
-            v.lastL = (aL * (1.0f - mix) + bL * mix) * gain;
-            v.lastR = (aR * (1.0f - mix) + bR * mix) * gain;
+                        current.spreadB, current.panMotionB, current.ampMotionB, bL, bR, 1, mix > 0.0f || metalActive,
+                        current.lifeB, v.commonDrift[1]);
+            const float gain = v.envelope * (1.0f - current.velocityLevel * (1.0f - v.velocity)) * v.unisonGain
+                             * (1.0f + 0.06f * lifeAmount * v.levelVariation);
+            float left = aL * (1.0f - mix) + bL * mix, right = aR * (1.0f - mix) + bR * mix;
+            if (metalActive)
+            {
+                float metalL = 0.0f, metalR = 0.0f;
+                renderMetal (v, frequency, detuneA, detuneB, aL, aR, bL, bR, metalL, metalR);
+                left = left * metalDry + metalL * metalWet;
+                right = right * metalDry + metalR * metalWet;
+            }
+            v.lastL = left * gain * v.unisonLeft;
+            v.lastR = right * gain * v.unisonRight;
             outL += v.lastL;
             outR += v.lastR;
             if (filterVoices)
@@ -500,12 +587,12 @@ public:
         }
 
         // Voice normalization keeps chords usable without drastic level jumps.
-        outL *= 0.25f;
-        outR *= 0.25f;
+        outL *= voiceScale;
+        outR *= voiceScale;
         if (filterVoices && current.voiceFilter >= 0.9999f)
         {
-            outL = noteOutL * 0.25f;
-            outR = noteOutR * 0.25f;
+            outL = noteOutL * voiceScale;
+            outR = noteOutR * voiceScale;
         }
         else
         {
@@ -513,25 +600,28 @@ public:
             outR = lowpass (outR, 1);
             if (filterVoices)
             {
-                outL = lerp (outL, noteOutL * 0.25f, current.voiceFilter);
-                outR = lerp (outR, noteOutR * 0.25f, current.voiceFilter);
+                outL = lerp (outL, noteOutL * voiceScale, current.voiceFilter);
+                outR = lerp (outR, noteOutR * voiceScale, current.voiceFilter);
             }
         }
 
-        if (current.drive != cachedDrive)
+        dirt.process (outL, outR, *tables, smoothedQuality);
+        plate.process (outL, outR, current.plateMix, current.plateSize, current.plateDecay);
+        // Asymmetric saturation and ring modulation leave a constant offset behind.
+        const auto blockDc = [this] (float value, size_t channel)
         {
-            cachedDrive = current.drive;
-            saturation = 1.0f + 11.0f * current.drive * current.drive;
-            makeup = 1.0f / std::tanh (saturation);
-        }
-        const float driveAA = smoothedQuality * clamp01 ((current.drive - 0.25f) * 2.0f);
-        outL = saturate (outL, previousDriveInput[0], driveAA);
-        outR = saturate (outR, previousDriveInput[1], driveAA);
+            const float result = value - dcIn[channel] + dcCoefficient * dcOut[channel];
+            dcIn[channel] = value;
+            dcOut[channel] = std::abs (result) < 1.0e-15f ? 0.0f : result;
+            return dcOut[channel];
+        };
+        outL = blockDc (outL, 0);
+        outR = blockDc (outR, 1);
         space.processChorus (outL, outR, current.chorusMix, current.chorusRate, current.chorusDepth);
         applyDelay (outL, outR);
         space.processRoom (outL, outR, current.reverbMix, current.reverbDecay, current.reverbDamping);
-        outputLeft = outL * current.output;
-        outputRight = outR * current.output;
+        outputLeft = safety (outL * current.output * finalGain);
+        outputRight = safety (outR * current.output * finalGain);
     }
 
 private:
@@ -540,7 +630,6 @@ private:
     float wheelCurrent = 0.0f, wheelTarget = 0.0f;
     float pitchA = 1.0f, pitchB = 1.0f;
     float qualityMixTarget = 0.0f, smoothedQuality = 0.0f;
-    std::array<float, 2> previousDriveInput {};
     std::vector<float> delayLeft, delayRight;
     SpaceEffects space;
     size_t delayWrite = 0;
@@ -561,15 +650,13 @@ private:
         return lerp (tri, tables->sine (shifted), current.lfoWave);
     }
 
-    float saturate (float source, float& previous, float antialias) const noexcept
+    // Transparent up to -1.9 dB, then rounds the last peaks instead of letting the converter clip.
+    static float safety (float value) noexcept
     {
-        const float input = source * saturation;
-        const float direct = input == 0.0f ? 0.0f : std::tanh (input);
-        const auto earlier = previous;
-        previous = input;
-        if (antialias <= 0.0f || tables == nullptr || (input == 0.0f && earlier == 0.0f))
-            return direct * makeup;
-        return lerp (direct, tables->tanhAverage (input, earlier), antialias) * makeup;
+        const float size = std::abs (value);
+        if (size <= 0.8f)
+            return value;
+        return std::copysign (0.8f + 0.2f * std::tanh ((size - 0.8f) * 5.0f), value);
     }
 
     void applyDelay (float& left, float& right) noexcept
@@ -601,20 +688,210 @@ private:
         right = lerp (right, echoL, current.delayMix);
     }
 
-    struct Oscillator { float phase = 0.0f; float motionPhase = 0.0f; };
+    struct Oscillator { float phase = 0.0f, motionPhase = 0.0f, drift = 0.0f, driftTarget = 0.0f, driftStep = 0.0f; };
     struct Voice
     {
         bool active = false, held = false, sustained = false, attacking = true;
         float toneEnvelope = 1.0f, variation = 0.0f;
         int filterCountdown = 0;
-        float filterA1 = 1.0f, filterA2 = 0.0f, filterA3 = 0.0f, filterK = 1.0f;
-        std::array<float, 2> filterIc1 {}, filterIc2 {};
+        FilterCoefficients filter;
+        std::array<FilterState, 2> filterState {};
+        std::uint64_t group = 0;
+        float targetFrequency = 440.0f, glideRatio = 1.0f, unisonRatio = 1.0f;
+        float unisonLeft = 1.0f, unisonRight = 1.0f, unisonGain = 1.0f;
+        int glideRemaining = 0, driftCountdown = 0;
+        float paceVariation = 0.0f, cutoffVariation = 0.0f, levelVariation = 0.0f;
+        std::array<float, 2> commonDrift {}, commonTarget {};
+        float metalEnvelope = 1.0f;
+        std::array<std::array<float, 3>, 2> carrierPhase {}, modulatorPhase {};
         int note = -1, channel = 0;
         std::uint64_t serial = 0;
         float baseFrequency = 440.0f, velocity = 0.0f, envelope = 0.0f;
         float lfoPhase = 0.0f, lastL = 0.0f, lastR = 0.0f;
         Oscillator osc[2][oscillatorsPerSwarm] {};
     };
+
+    struct HeldNote { int note = -1, channel = 0; float velocity = 0.0f; };
+
+    void forgetHeld (int note, int channel) noexcept
+    {
+        for (int i = 0; i < heldCount; ++i)
+            if (heldNotes[static_cast<size_t> (i)].note == note && heldNotes[static_cast<size_t> (i)].channel == channel)
+            {
+                std::move (heldNotes.begin() + i + 1, heldNotes.begin() + heldCount, heldNotes.begin() + i);
+                --heldCount;
+                return;
+            }
+    }
+
+    bool groupSounds (std::uint64_t group) const noexcept
+    {
+        for (int i = 0; i < activeCount; ++i)
+            if (voicePool[static_cast<size_t> (activeVoices[static_cast<size_t> (i)])].group == group)
+                return true;
+        return false;
+    }
+
+    void releaseAll() noexcept
+    {
+        for (int i = 0; i < activeCount; ++i)
+        {
+            auto& v = voicePool[static_cast<size_t> (activeVoices[static_cast<size_t> (i)])];
+            v.held = v.sustained = false;
+        }
+    }
+
+    void beginGlide (Voice& v, float destination) noexcept
+    {
+        v.targetFrequency = destination;
+        const int length = static_cast<int> (current.glide * sampleRate);
+        if (length < 32 || std::abs (v.baseFrequency / destination - 1.0f) < 0.00001f)
+        {
+            v.baseFrequency = destination;
+            v.glideRemaining = 0;
+            return;
+        }
+        v.glideRemaining = length;
+        v.glideRatio = std::exp2 (std::log2 (destination / v.baseFrequency) / static_cast<float> (length));
+    }
+
+    static float noteFrequency (int note) noexcept
+    {
+        return 440.0f * std::exp2 ((static_cast<float> (note) - 69.0f) / 12.0f);
+    }
+
+    void retarget (int note, int channel, float velocity, bool retrigger, bool slide) noexcept
+    {
+        const float destination = noteFrequency (note);
+        for (int i = 0; i < activeCount; ++i)
+        {
+            auto& v = voicePool[static_cast<size_t> (activeVoices[static_cast<size_t> (i)])];
+            if (v.group != monoGroup)
+                continue;
+            v.note = note;
+            v.channel = channel;
+            v.held = true;
+            v.sustained = false;
+            if (slide)
+                beginGlide (v, destination);
+            else
+                v.baseFrequency = v.targetFrequency = destination;
+            if (retrigger)
+            {
+                v.velocity = velocity;
+                v.attacking = true;
+                v.toneEnvelope = v.metalEnvelope = 1.0f;
+            }
+        }
+        lastPitch = destination;
+    }
+
+    void startNote (int midiNote, int channel, float velocity, bool slide) noexcept
+    {
+        const int count = std::clamp (static_cast<int> (target.unison + 0.5f), 1, std::min (4, voiceLimit));
+        const auto group = ++groupSerial;
+        for (int i = 0; i < count; ++i)
+        {
+            auto& v = claimVoice (midiNote, channel, velocity);
+            v.group = group;
+            const float previous = lastPitch;
+            if (slide && current.glide > 0.0005f && previous > 0.0f)
+            {
+                const float destination = v.baseFrequency;
+                v.baseFrequency = previous;
+                beginGlide (v, destination);
+            }
+            if (count > 1)
+            {
+                const float place = 2.0f * static_cast<float> (i) / static_cast<float> (count - 1) - 1.0f;
+                v.unisonRatio = std::exp2 (place * target.unisonDetune / 1200.0f);
+                v.unisonGain = 1.0f / std::sqrt (static_cast<float> (count));
+                const float side = place * target.unisonWidth;
+                v.unisonLeft = std::sqrt (1.0f - side);
+                v.unisonRight = std::sqrt (1.0f + side);
+                // Copies that start together would cancel or boom at random.
+                for (int b = 0; b < 2; ++b)
+                    for (int o = 0; o < oscillatorsPerSwarm; ++o)
+                    {
+                        auto& phase = v.osc[b][o].phase;
+                        phase += 0.37f * static_cast<float> (i);
+                        phase -= std::floor (phase);
+                    }
+            }
+        }
+        lastPitch = noteFrequency (midiNote);
+    }
+
+    void updateDrift (Voice& v) noexcept
+    {
+        constexpr int interval = 64;
+        v.driftCountdown = interval;
+        const float rate = static_cast<float> (interval) / sampleRate;
+        // A walk that always returns to the centre, with its own pace for each oscillator.
+        const auto walk = [this, rate] (float value, float seconds)
+        {
+            const float pull = rate / seconds;
+            return std::clamp (value + random.bipolar() * std::sqrt (6.0f * pull) - value * pull, -1.8f, 1.8f);
+        };
+        for (size_t b = 0; b < 2; ++b)
+        {
+            v.commonDrift[b] = v.commonTarget[b];
+            v.commonTarget[b] = walk (v.commonTarget[b], 1.7f);
+            for (int o = 0; o < oscillatorsPerSwarm; ++o)
+            {
+                auto& osc = v.osc[b][o];
+                osc.drift = osc.driftTarget;
+                osc.driftTarget = walk (osc.driftTarget, 0.5f + 0.17f * static_cast<float> (o));
+                osc.driftStep = (osc.driftTarget - osc.drift) / static_cast<float> (interval);
+            }
+        }
+    }
+
+    void renderMetal (Voice& v, float frequency, float detuneA, float detuneB,
+                      float aL, float aR, float bL, float bR, float& left, float& right) noexcept
+    {
+        // Three partials stand for each swarm. Each swarm is modulated by the other one.
+        const std::array<float, 2> root { frequency * pitchA / sampleRate, frequency * pitchB / sampleRate };
+        const std::array<float, 2> detune { detuneA, detuneB };
+        const float strength = v.metalEnvelope;
+        std::array<float, 2> modulator {};
+        for (size_t b = 0; b < 2; ++b)
+            for (size_t i = 0; i < 3; ++i)
+            {
+                const float offset = static_cast<float> (i) - 1.0f;
+                const float step = root[b] * current.metalRatio * (1.0f + 0.00057762265f * offset * detune[b]);
+                auto& phase = v.modulatorPhase[b][i];
+                advancePhase (phase, std::min (step, 0.49f));
+                if (step < 0.46f)
+                    modulator[b] += tables->sine (phase);
+            }
+        const float ring = 1.0f - current.metalMode;
+        if (ring > 0.0001f)
+        {
+            const float amount = ring * strength;
+            left  += amount * 0.56f * (aL * modulator[1] + bL * modulator[0]);
+            right += amount * 0.56f * (aR * modulator[1] + bR * modulator[0]);
+        }
+        if (current.metalMode > 0.0001f)
+        {
+            // Tonal FM on sine partials: brightness falls with the metal envelope.
+            const float index = (0.10f + 0.42f * current.metalMix) * strength * std::min (1.0f, 0.03f / root[0]);
+            const float level = current.metalMode * strength * 0.085f;
+            for (size_t b = 0; b < 2; ++b)
+                for (size_t i = 0; i < 3; ++i)
+                {
+                    const float offset = static_cast<float> (i) - 1.0f;
+                    auto& phase = v.carrierPhase[b][i];
+                    advancePhase (phase, std::min (root[b] * (1.0f + 0.00057762265f * offset * detune[b]), 0.49f));
+                    float read = phase + index * modulator[1 - b];
+                    read -= std::floor (read);
+                    const float tone = tables->sine (std::min (read, 0.999999f)) * level;
+                    const float pan = 0.5f + 0.32f * offset * (b == 0 ? 1.0f : -1.0f);
+                    left += tone * (1.0f - pan) * 2.0f;
+                    right += tone * pan * 2.0f;
+                }
+        }
+    }
 
     void filterNote (Voice& voice, float envelope, float offset) noexcept
     {
@@ -624,28 +901,98 @@ private:
             const float octave = current.keyTrack * ((static_cast<float> (voice.note) - 60.0f) / 12.0f);
             const float cutoff = std::clamp (filterCutoff * std::exp2 (octave + 4.0f * current.filterEnv * envelope + offset),
                                               40.0f, sampleRate * 0.44f);
-            const float g = std::tan (static_cast<float> (pi) * cutoff / sampleRate);
-            voice.filterK = 1.0f / (0.55f + clamp01 (current.resonance) * 7.5f);
-            voice.filterA1 = 1.0f / (1.0f + g * (g + voice.filterK));
-            voice.filterA2 = g * voice.filterA1;
-            voice.filterA3 = g * voice.filterA2;
+            voice.filter.set (cutoff, sampleRate, current.resonance, current.filterCharacter, current.filterPush);
         }
-        for (size_t speaker = 0; speaker < 2; ++speaker)
+        voice.lastL = voice.filterState[0].process (voice.lastL, voice.filter, current.filterMode);
+        voice.lastR = voice.filterState[1].process (voice.lastR, voice.filter, current.filterMode);
+    }
+
+    Voice& claimVoice (int midiNote, int channel, float velocity) noexcept
+    {
+        int selected = 0;
+        if (activeCount < voiceLimit)
         {
-            float& signal = speaker == 0 ? voice.lastL : voice.lastR;
-            auto& ic1 = voice.filterIc1[speaker];
-            auto& ic2 = voice.filterIc2[speaker];
-            const float v3 = signal - ic2;
-            const float band = voice.filterA1 * ic1 + voice.filterA2 * v3;
-            const float low = ic2 + voice.filterA2 * ic1 + voice.filterA3 * v3;
-            ic1 = 2.0f * band - ic1;
-            ic2 = 2.0f * low - ic2;
-            const float high = signal - voice.filterK * band - low;
-            const float filtered = current.filterMode < 0.5f
-                ? lerp (low, band, current.filterMode * 2.0f)
-                : lerp (band, high, current.filterMode * 2.0f - 1.0f);
-            signal = filtered;
+            while (voicePool[static_cast<size_t> (selected)].active)
+                ++selected;
+            // Keep accumulation order independent of voice removal and slot reuse.
+            auto end = activeVoices.begin() + activeCount;
+            const auto insert = std::lower_bound (activeVoices.begin(), end, selected);
+            std::move_backward (insert, end, end + 1);
+            *insert = selected;
+            ++activeCount;
         }
+        else
+        {
+            selected = activeVoices[static_cast<size_t> (selectVoiceToSteal())];
+            retireVoice (voicePool[static_cast<size_t> (selected)]);
+        }
+
+        auto& v = voicePool[static_cast<size_t> (selected)];
+        v = Voice {};
+        v.active = true;
+        v.held = true;
+        v.note = midiNote;
+        v.channel = channel;
+        v.serial = ++noteSerial;
+        v.variation = 2.0f * static_cast<float> ((v.serial * 73u) % 257u) / 256.0f - 1.0f;
+        v.baseFrequency = v.targetFrequency = noteFrequency (midiNote);
+        v.velocity = velocity;
+        v.lfoPhase = static_cast<float> ((midiNote * 31 + selected * 19) % 127) / 127.0f;
+        v.paceVariation = random.bipolar();
+        v.cutoffVariation = random.bipolar();
+        v.levelVariation = random.bipolar();
+        // Stable swarms always start at the same place. Living swarms start somewhere else each time.
+        const std::array<float, 2> freedom { clamp01 (target.lifeA * 3.0f), clamp01 (target.lifeB * 3.0f) };
+        for (int b = 0; b < 2; ++b)
+        {
+            v.commonDrift[static_cast<size_t> (b)] = v.commonTarget[static_cast<size_t> (b)] = random.bipolar();
+            for (int o = 0; o < oscillatorsPerSwarm; ++o)
+            {
+                auto& osc = v.osc[b][o];
+                const float seed = static_cast<float> ((midiNote * 17 + selected * 29 + b * 37 + o * 71) % 997) / 997.0f;
+                osc.phase = seed + random.unipolar() * freedom[static_cast<size_t> (b)];
+                osc.phase -= std::floor (osc.phase);
+                osc.motionPhase = seed * 0.73f + static_cast<float> (o) / static_cast<float> (oscillatorsPerSwarm)
+                                + random.unipolar() * freedom[static_cast<size_t> (b)];
+                osc.motionPhase -= std::floor (osc.motionPhase);
+                osc.drift = osc.driftTarget = random.bipolar();
+            }
+            for (size_t i = 0; i < 3; ++i)
+            {
+                v.modulatorPhase[static_cast<size_t> (b)][i] = 0.31f * static_cast<float> (i) + 0.13f * static_cast<float> (b);
+                v.carrierPhase[static_cast<size_t> (b)][i] = 0.27f * static_cast<float> (i) + 0.11f * static_cast<float> (b);
+            }
+        }
+        return v;
+    }
+
+    struct BankCache
+    {
+        float density = -1.0f, center = -1.0f;
+        std::array<float, oscillatorsPerSwarm> weights {};
+    };
+
+    // Same energy whatever the density: one oscillator or seven play at the same loudness.
+    void updateBankCache (size_t bank, float density, float center) noexcept
+    {
+        auto& cache = bankCache[bank];
+        if (cache.density == density && cache.center == center)
+            return;
+        cache.density = density;
+        cache.center = center;
+        const float centralGain = swarmCenterGain (center);
+        const float outerGain = 2.0f - centralGain;
+        float energy = 0.0f;
+        for (int i = 0; i < oscillatorsPerSwarm; ++i)
+        {
+            const float pair = std::abs (static_cast<float> (i - oscillatorsPerSwarm / 2));
+            const float weight = pair == 0.0f ? centralGain : outerGain * clamp01 ((density + 1.0f) * 0.5f - pair);
+            cache.weights[static_cast<size_t> (i)] = weight;
+            energy += weight * weight;
+        }
+        const float normalizer = 0.62f / std::sqrt (std::max (energy, 0.0001f));
+        for (auto& weight : cache.weights)
+            weight *= normalizer;
     }
 
     int selectVoiceToSteal() const noexcept
@@ -685,22 +1032,32 @@ private:
     }
 
     void renderBank (Oscillator (&bank)[oscillatorsPerSwarm], float rootFrequency,
-                     float detune, float width, float motion, float density, float shape, float center, float pulse,
+                     float detune, float width, float motion, float, float shape, float, float pulse,
                      float spread, float panMotionDepth, float ampMotionDepth,
-                     float& left, float& right, size_t bankIndex, bool audible) noexcept
+                     float& left, float& right, size_t bankIndex, bool audible,
+                     float life, float commonDrift) noexcept
     {
         const float panDepth = clamp01 (motion + panMotionDepth);
         const float ampDepth = clamp01 (motion + ampMotionDepth);
-        const float centralGain = swarmCenterGain (center);
-        const float outerGain = 2.0f - centralGain;
-        const float normalizer = 1.0f / (centralGain + outerGain * (density - 1.0f));
+        // Uneven spacing measured on the original supersaw. A living swarm leans towards it.
+        constexpr std::array<float, oscillatorsPerSwarm> uneven { -1.0f, -0.5722f, -0.1778f, 0.0f, 0.1778f, 0.5667f, 0.9778f };
+        const float lean = std::min (1.0f, life * 2.5f);
+        const float shared = life * 2.4f * commonDrift;
+        const auto& weights = bankCache[bankIndex].weights;
+        const float level = 1.0f / (1.0f + 0.55f * shape); // A pulse carries more energy than a saw.
         for (int i = 0; i < oscillatorsPerSwarm; ++i)
         {
             auto& o = bank[i];
             const float position = (2.0f * static_cast<float> (i) / static_cast<float> (oscillatorsPerSwarm - 1)) - 1.0f;
             const float movement = triangle (o.motionPhase);
-            const float curved = position + spread * position * (1.0f - std::abs (position));
-            const float cents = std::clamp (detune, 0.0f, 60.0f) * curved + 7.5f * motion * movement;
+            const float placed = lerp (position, uneven[static_cast<size_t> (i)], lean);
+            const float curved = placed + spread * placed * (1.0f - std::abs (placed));
+            float cents = std::clamp (detune, 0.0f, 60.0f) * curved + 7.5f * motion * movement;
+            if (life > 0.0f)
+            {
+                cents += shared + life * 3.0f * o.drift;
+                o.drift += o.driftStep;
+            }
             // Second-order Taylor approx of 2^(cents/1200): avoids millions of exp2 calls.
             const float ratio = 1.0f + 0.00057762265f * cents + 0.000000166825f * cents * cents;
             const auto& edit = oscillatorCurrent[bankIndex][static_cast<size_t> (i)];
@@ -710,8 +1067,7 @@ private:
             advancePhase (o.motionPhase, motionSteps[bankIndex][static_cast<size_t> (i)]);
 
             // Keep both phases running so reopening a bank or voice pair preserves its trajectory.
-            const float pair = std::abs (static_cast<float> (i - oscillatorsPerSwarm / 2));
-            const float weight = pair == 0.0f ? centralGain : outerGain * clamp01 ((density + 1.0f) * 0.5f - pair);
+            const float weight = weights[static_cast<size_t> (i)];
             if (! audible || weight <= 0.0f || edit.gain <= 0.0f)
                 continue;
 
@@ -719,7 +1075,7 @@ private:
             const float panMotion = triangle (o.motionPhase + (o.motionPhase > 0.63f ? -0.63f : 0.37f));
             const float pan = clamp01 (0.5f + (bankIndex == 1 ? -1.0f : 1.0f) * position * width * 0.45f
                                          + panMotion * panDepth * 0.12f + edit.pan * 0.5f);
-            const float gain = waveform * weight * (1.0f + movement * ampDepth * 0.18f) * normalizer * edit.gain;
+            const float gain = waveform * weight * level * (1.0f + movement * ampDepth * 0.18f) * edit.gain;
             left += gain * (1.0f - pan);
             right += gain * pan;
         }
@@ -773,6 +1129,17 @@ private:
     {
         pitchA = std::exp2 (current.tuneA / 12.0f);
         pitchB = std::exp2 (current.tuneB / 12.0f);
+        for (size_t channel = 0; channel < pitchFactor.size(); ++channel)
+            if (bendPosition[channel] != 0.0f)
+                pitchFactor[channel] = std::exp2 (bendPosition[channel] * current.bendRange / 12.0f);
+        if (current.soundGain != cachedGain)
+        {
+            cachedGain = current.soundGain;
+            finalGain = outputScale * std::pow (10.0f, current.soundGain / 20.0f);
+        }
+        dcCoefficient = 1.0f - 2.0f * static_cast<float> (pi) * 6.0f / sampleRate;
+        dirt.update (current.drive, current.driveShape, current.driveBite, current.driveMix, current.driveTone,
+                     current.bassSplit, current.bassLevel);
         const float ceiling = std::min (18000.0f, sampleRate * 0.44f);
         const float base = std::clamp (current.cutoff, 100.0f, ceiling);
         float fc = base;
@@ -790,29 +1157,14 @@ private:
             const float room = modulation >= 0.0f ? cutoffHeadroomUp : cutoffHeadroomDown;
             fc = std::clamp (base * std::exp2 (modulation * room), 100.0f, ceiling);
         }
-        if (fc == filterCutoff && current.resonance == cachedResonance)
-            return;
         filterCutoff = fc;
-        cachedResonance = current.resonance;
-        const float g = std::tan (static_cast<float> (pi) * fc / static_cast<float> (sampleRate));
-        const float q = 0.55f + clamp01 (current.resonance) * 7.5f;
-        const float k = 1.0f / q;
-        a1 = 1.0f / (1.0f + g * (g + k));
-        a2 = g * a1;
-        a3 = g * a2;
+        globalCoefficients.set (fc, sampleRate, current.resonance, current.filterCharacter, current.filterPush);
     }
 
-    float lowpass (float sample, int channel) noexcept
+    float lowpass (float sample, size_t channel) noexcept
     {
-        // Topology-preserving SVF, low-pass output. ic values are channel-local.
-        const float v3 = sample - ic2[channel];
-        const float v1 = a1 * ic1[channel] + a2 * v3;
-        const float v2 = ic2[channel] + a2 * ic1[channel] + a3 * v3;
-        ic1[channel] = 2.0f * v1 - ic1[channel];
-        ic2[channel] = 2.0f * v2 - ic2[channel];
-        if (std::abs (ic1[channel]) < 1.0e-20f) ic1[channel] = 0.0f;
-        if (std::abs (ic2[channel]) < 1.0e-20f) ic2[channel] = 0.0f;
-        return v2;
+        // The shared filter works at the level of a single note, so both paths saturate alike.
+        return voiceScale * globalFilter[channel].process (sample / voiceScale, globalCoefficients, 0.0f);
     }
 
     std::array<Voice, maxPolyphony> voicePool {};
@@ -830,8 +1182,7 @@ private:
     float levelSmoothingAlpha = 0.03f;
     float filterCutoff = 9500.0f;
     float cutoffForHeadroom = -1.0f, cutoffHeadroomUp = 0.0f, cutoffHeadroomDown = 0.0f;
-    float cachedResonance = -1.0f;
-    float cachedAttack = -1.0f, cachedRelease = -1.0f, cachedDrive = -1.0f;
+    float cachedAttack = -1.0f, cachedRelease = -1.0f, cachedMetalDecay = -1.0f, metalDecayCoef = 0.0f;
     float attackCoef = 0.0f, releaseCoef = 0.0f;
     float cachedDecay = -1.0f, cachedFilterDecay = -1.0f;
     float decayCoef = 0.0f, filterDecayCoef = 0.0f;
@@ -847,9 +1198,20 @@ private:
     OscillatorLayout oscillatorEdits {};
     OscillatorLayout oscillatorTargets = neutralRatios(), oscillatorCurrent = neutralRatios();
     int oscillatorRamp = 0;
-    float saturation = 1.0f, makeup = 1.0f;
-    float ic1[2] {}, ic2[2] {};
-    float a1 = 1.0f, a2 = 0.0f, a3 = 0.0f;
+    FilterCoefficients globalCoefficients;
+    std::array<FilterState, 2> globalFilter {};
+    DirtStage dirt;
+    PlateResonator plate;
+    Random random;
+    std::array<BankCache, 2> bankCache {};
+    std::array<float, 2> dcIn {}, dcOut {};
+    float dcCoefficient = 0.9992f, finalGain = outputScale, cachedGain = 0.0f;
+    std::array<float, 16> bendPosition {};
+    std::array<HeldNote, 16> heldNotes {};
+    int heldCount = 0;
+    std::uint64_t groupSerial = 0, monoGroup = 0;
+    float lastPitch = -1.0f;
+    VoiceMode voiceMode = VoiceMode::poly;
     int filterUpdateCountdown = 0;
 };
 } // namespace anks

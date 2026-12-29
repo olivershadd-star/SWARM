@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "DSP/SwarmEngine.h"
 #include "MotionSequencer.h"
+#include "Mutator.h"
 #include <array>
 #include <atomic>
 #include <mutex>
@@ -42,7 +43,11 @@ public:
         "centerA", "pulseA", "centerB", "pulseB",
         "decay", "sustain", "voiceFilter", "filterDecay", "filterEnv", "filterMode", "keyTrack",
         "spreadA", "panMotionA", "ampMotionA", "spreadB", "panMotionB", "ampMotionB", "routeDepth1", "routeDepth2",
-        "chorusMix", "chorusRate", "chorusDepth", "reverbMix", "reverbDecay", "reverbDamping"
+        "chorusMix", "chorusRate", "chorusDepth", "reverbMix", "reverbDecay", "reverbDamping",
+        "lifeA", "lifeB", "filterCharacter", "filterPush",
+        "bassSplit", "bassLevel", "driveShape", "driveBite", "driveMix", "driveTone",
+        "metalMix", "metalMode", "metalRatio", "metalDecay", "plateMix", "plateSize", "plateDecay",
+        "glide", "unison", "unisonDetune", "unisonWidth", "bendRange", "velocityLevel", "soundGain"
     };
     static juce::StringArray voiceBudgetChoices();
     int getVoiceBudget() const noexcept;
@@ -52,6 +57,24 @@ public:
     MotionSequencer motion { patchParameterIds };
     const juce::NormalisableRange<double>& getKnobRange (size_t field) const noexcept { return knobRanges[field]; }
     static juce::StringArray factoryPresetNames();
+    static size_t fieldIndex (const char* id) noexcept;
+    bool loadSound (const juce::File&);
+    bool saveSound (const juce::File&);
+    juce::String getSoundName() const { return soundName; }
+    int getFactoryIndex() const noexcept { return factoryIndex; }
+    juce::String getCornerName (int corner) const;
+
+    // Steps back over the last sounds loaded, mutated or recalled.
+    void rememberSound();
+    void undoSound();
+    bool canUndoSound() const noexcept { return ! history.empty(); }
+    void restoreSound (const juce::MemoryBlock&);
+    void replaceSound (const anks::Patch& live, const std::array<anks::Patch, 4>& corners);
+    void scaleVolume (float factor);
+    anks::Patch getLivePatch() const noexcept { return readLivePatch(); }
+    anks::VoiceRoutes getVoiceRoutes() const noexcept { return readVoiceRoutes(); }
+    void auditionSound (int note) noexcept { previewNote.store (note, std::memory_order_relaxed); }
+    Mutator mutator { *this };
     void loadFactoryPreset (int index);
     anks::OscillatorLayout getOscillatorLayout() const noexcept;
     void setOscillator (size_t bank, size_t slot, anks::OscillatorEdit) noexcept;
@@ -69,7 +92,14 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout();
-    void applyLivePatch (const anks::Patch&);
+    void applyLivePatch (const anks::Patch&, bool leaveMorph = true);
+    void setChoice (const char* id, float value);
+    juce::String soundName { "Init" };
+    int factoryIndex = 0;
+    std::array<juce::String, 4> cornerNames;
+    std::vector<juce::MemoryBlock> history;
+    std::atomic<int> previewNote { -1 };
+    int soundingPreview = -1, previewRemaining = 0;
     anks::VoiceRoutes readVoiceRoutes() const noexcept;
     void replaceOscillators (const anks::OscillatorLayout&) noexcept;
     struct AtomicOscillator
@@ -90,6 +120,7 @@ private:
     const std::atomic<float>* voiceBudget = nullptr;
     std::array<const std::atomic<float>*, 2> routeSources {}, routeDestinations {};
     const std::atomic<float>* oscillatorQuality = nullptr;
+    const std::atomic<float>* voiceMode = nullptr;
     struct AtomicScene
     {
         std::array<std::atomic<float>, patchFieldCount> data {};

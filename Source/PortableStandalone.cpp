@@ -23,8 +23,11 @@ public:
         const auto settingsFile = executable.getSiblingFile ("SWARM.settings");
         settings = std::make_unique<juce::PropertiesFile> (settingsFile, options);
 
-        const auto colour = juce::LookAndFeel::getDefaultLookAndFeel()
-                                .findColour (juce::ResizableWindow::backgroundColourId);
+        // The window frame and the audio settings wear the same black as the instrument.
+        const juce::Colour back (0xff111114), raised (0xff1b1b20), edge (0xff44353a), text (0xffded6c7), red (0xffe33d49);
+        if (auto* look = dynamic_cast<juce::LookAndFeel_V4*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+            look->setColourScheme ({ back, raised, back, edge, text, red.darker (0.5f), text, red.darker (0.6f), text });
+        const auto colour = back;
         window = std::make_unique<juce::StandaloneFilterWindow> (
             getApplicationName(), colour, settings.get(), false);
         window->setVisible (true);

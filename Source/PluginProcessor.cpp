@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "PresetLibrary.h"
 #include <string_view>
 
 namespace
@@ -155,6 +156,38 @@ juce::AudioProcessorValueTreeState::ParameterLayout SwarmProcessor::makeParamete
     add ("reverbMix", "Reverb Mix", 0.0f, 0.8f, 0.0f);
     add ("reverbDecay", "Reverb Decay", 0.25f, 8.0f, 1.7f);
     add ("reverbDamping", "Reverb Damping", 0.0f, 1.0f, 0.54f);
+    const auto addNamed = [&layout] (const char* id, const char* label, float low, float high, float initial, float centre = 0.0f)
+    {
+        juce::NormalisableRange<float> range { low, high };
+        if (centre > low && centre < high) range.setSkewForCentre (centre);
+        layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID {id, 1}, juce::String::fromUTF8 (label), range, initial));
+    };
+    addNamed ("lifeA", "A / Vie", 0.0f, 1.0f, 0.0f);
+    addNamed ("lifeB", "B / Vie", 0.0f, 1.0f, 0.5f);
+    addNamed ("filterCharacter", "Filtre / Caractère", 0.0f, 1.0f, 0.5f);
+    addNamed ("filterPush", "Filtre / Pousser", 0.0f, 1.0f, 0.0f);
+    addNamed ("bassSplit", "Grave / Frontière", 20.0f, 400.0f, 90.0f, 110.0f);
+    addNamed ("bassLevel", "Grave / Niveau", -12.0f, 12.0f, 0.0f);
+    addNamed ("driveShape", "Saleté / Forme", 0.0f, 1.0f, 0.0f);
+    addNamed ("driveBite", "Saleté / Mordant", 0.0f, 1.0f, 0.0f);
+    addNamed ("driveMix", "Saleté / Sale-net", 0.0f, 1.0f, 1.0f);
+    addNamed ("driveTone", "Saleté / Lissage", 500.0f, 18000.0f, 18000.0f, 3500.0f);
+    addNamed ("metalMix", "Métal / Dosage", 0.0f, 1.0f, 0.0f);
+    addNamed ("metalMode", "Métal / Anneau-FM", 0.0f, 1.0f, 0.0f);
+    addNamed ("metalRatio", "Métal / Rapport", 0.25f, 8.0f, 1.41f, 1.41f);
+    addNamed ("metalDecay", "Métal / Déclin", 0.02f, 8.0f, 8.0f, 0.6f);
+    addNamed ("plateMix", "Tôle / Dosage", 0.0f, 1.0f, 0.0f);
+    addNamed ("plateSize", "Tôle / Taille", 0.0f, 1.0f, 0.5f);
+    addNamed ("plateDecay", "Tôle / Résonance", 0.1f, 8.0f, 1.2f, 1.2f);
+    addNamed ("glide", "Glissé", 0.0f, 2.0f, 0.0f, 0.2f);
+    addNamed ("unison", "Unisson", 1.0f, 4.0f, 1.0f);
+    addNamed ("unisonDetune", "Unisson / Écart", 0.0f, 50.0f, 9.0f, 14.0f);
+    addNamed ("unisonWidth", "Unisson / Largeur", 0.0f, 1.0f, 0.6f);
+    addNamed ("bendRange", "Molette de hauteur", 0.0f, 24.0f, 2.0f);
+    addNamed ("velocityLevel", "Vélocité / Volume", 0.0f, 1.0f, 0.72f);
+    addNamed ("soundGain", "Niveau du son", -18.0f, 24.0f, 0.0f);
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID {"voiceMode", 1}, "Jeu",
+                juce::StringArray { "Poly", "Mono", juce::String::fromUTF8 ("Lié") }, 0));
     const juce::StringArray sources { "Enveloppe timbre", "Velocite", "LFO par note", "Molette CC1", "Variation par note" };
     const juce::StringArray destinations { "Filtre par note", "Onde A", "Onde B", "Mix A/B", "Detune A/B", "Pulse A/B" };
     for (int i = 1; i <= 2; ++i)
@@ -194,7 +227,8 @@ SwarmProcessor::SwarmProcessor()
         const auto range = parameters.getParameter (id)->getNormalisableRange();
         const std::string_view key (id);
         const bool logarithmic = key == "cutoff" || key == "lfoRate" || key == "delayTime"
-                                 || key == "attack" || key == "release" || key == "decay" || key == "filterDecay" || key == "chorusRate" || key == "reverbDecay";
+                                 || key == "attack" || key == "release" || key == "decay" || key == "filterDecay" || key == "chorusRate" || key == "reverbDecay"
+                                 || key == "bassSplit" || key == "driveTone" || key == "metalRatio" || key == "metalDecay" || key == "plateDecay";
         knobRanges[i] = juce::NormalisableRange<double> {
             range.start, range.end,
             [range, logarithmic] (double low, double high, double value)
@@ -215,6 +249,7 @@ SwarmProcessor::SwarmProcessor()
     morphY = parameters.getRawParameterValue ("morphY");
     voiceBudget = parameters.getRawParameterValue ("voiceBudget");
     oscillatorQuality = parameters.getRawParameterValue ("oscQuality");
+    voiceMode = parameters.getRawParameterValue ("voiceMode");
     for (size_t i = 0; i < routeSources.size(); ++i)
     {
         const auto n = juce::String (static_cast<int> (i) + 1);
@@ -251,6 +286,8 @@ void SwarmProcessor::prepareToPlay (double sampleRate, int)
     keyboardPlaying.fill (false);
     auditionChord.store (false, std::memory_order_relaxed);
     chordPlaying = false;
+    soundingPreview = -1;
+    previewNote.store (-1, std::memory_order_relaxed);
     outputPeak.store (0.0f, std::memory_order_relaxed);
     engine.setPatch (getEffectivePatch());
     engine.setQuality (oscillatorQuality->load (std::memory_order_relaxed) >= 0.5f ? anks::Quality::precise : anks::Quality::eco);
@@ -321,7 +358,7 @@ void SwarmProcessor::recallScene (int sceneIndex)
     applyLivePatch (getScene (sceneIndex));
 }
 
-void SwarmProcessor::applyLivePatch (const Patch& patch)
+void SwarmProcessor::applyLivePatch (const Patch& patch, bool leaveMorph)
 {
     const auto set = [this] (const char* id, float value)
     {
@@ -330,7 +367,8 @@ void SwarmProcessor::applyLivePatch (const Patch& patch)
         parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
         parameter->endChangeGesture();
     };
-    set ("morphOn", 0.0f);
+    if (leaveMorph)
+        set ("morphOn", 0.0f);
     for (size_t i = 0; i < patchIds.size(); ++i)
         set (patchIds[i], patch.*patchFields[i]);
 }
@@ -372,184 +410,137 @@ void SwarmProcessor::replaceOscillators (const anks::OscillatorLayout& layout) n
 
 juce::StringArray SwarmProcessor::factoryPresetNames()
 {
-    return { "Init", "Fondation", "Halo", "Prisme", "Train de scies", "Rebond", "Quintes en derive",
-             "Basse filament", "Sous pression", "Pulsation mono",
-             "Eclat", "Fanfare de scies", "Rayon fin",
-             "Gouttes", "Verre frappe", "Corde de cuivre",
-             "Voile", "Lentilles", "Ligne de brume",
-             "Octaves ouvertes", "Nuage suspendu", "Essaim majeur",
-             "Balancier", "Pas obliques", "Maree courte" };
+    juce::StringArray names;
+    for (const auto& entry : presets::catalogue())
+        names.add (juce::String::fromUTF8 (entry.name));
+    return names;
+}
+
+size_t SwarmProcessor::fieldIndex (const char* id) noexcept
+{
+    const std::string_view wanted (id);
+    for (size_t i = 0; i < patchIds.size(); ++i)
+        if (wanted == patchIds[i])
+            return i;
+    jassertfalse;
+    return 0;
+}
+
+juce::String SwarmProcessor::getCornerName (int corner) const
+{
+    return juce::isPositiveAndBelow (corner, 4) ? cornerNames[static_cast<size_t> (corner)] : juce::String();
+}
+
+void SwarmProcessor::rememberSound()
+{
+    juce::MemoryBlock state;
+    getStateInformation (state);
+    if (! history.empty() && history.back() == state)
+        return;
+    if (history.size() == 24)
+        history.erase (history.begin());
+    history.push_back (std::move (state));
+}
+
+void SwarmProcessor::undoSound()
+{
+    if (history.empty())
+        return;
+    const auto state = history.back();
+    history.pop_back();
+    mutator.forget();
+    restoreSound (state);
+}
+
+void SwarmProcessor::restoreSound (const juce::MemoryBlock& state)
+{
+    // Voice budget and quality belong to the session, not to the sound.
+    const float budget = voiceBudget->load(), quality = oscillatorQuality->load();
+    setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    setChoice ("voiceBudget", budget);
+    setChoice ("oscQuality", quality);
+}
+
+void SwarmProcessor::setChoice (const char* id, float value)
+{
+    auto* parameter = parameters.getParameter (id);
+    parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+}
+
+void SwarmProcessor::replaceSound (const Patch& live, const std::array<Patch, 4>& corners)
+{
+    applyLivePatch (live, false);
+    const std::lock_guard<std::mutex> guard (sceneWriteMutex);
+    for (size_t i = 0; i < scenes.size(); ++i)
+        scenes[i].store (corners[i]);
+}
+
+void SwarmProcessor::scaleVolume (float factor)
+{
+    auto live = readLivePatch();
+    std::array<Patch, 4> corners;
+    for (int i = 0; i < 4; ++i)
+        corners[static_cast<size_t> (i)] = getScene (i);
+    const float change = 20.0f * std::log10 (factor);
+    live.soundGain = std::clamp (live.soundGain + change, -18.0f, 24.0f);
+    for (auto& corner : corners)
+        corner.soundGain = std::clamp (corner.soundGain + change, -18.0f, 24.0f);
+    replaceSound (live, corners);
+}
+
+bool SwarmProcessor::saveSound (const juce::File& file)
+{
+    const auto target = file.withFileExtension (".swarm");
+    if (! target.getParentDirectory().createDirectory())
+        return false;
+    const auto previousName = soundName;
+    const int previousIndex = factoryIndex;
+    soundName = target.getFileNameWithoutExtension();
+    factoryIndex = -1;
+    juce::MemoryBlock state;
+    getStateInformation (state);
+    if (target.replaceWithData (state.getData(), state.getSize()))
+        return true;
+    soundName = previousName;
+    factoryIndex = previousIndex;
+    return false;
+}
+
+bool SwarmProcessor::loadSound (const juce::File& file)
+{
+    juce::MemoryBlock state;
+    if (file.getSize() <= 0 || file.getSize() > 1024 * 1024 || ! file.loadFileAsData (state))
+        return false;
+    const auto xml = getXmlFromBinary (state.getData(), static_cast<int> (state.getSize()));
+    if (xml == nullptr || ! xml->hasTagName (parameters.state.getType().toString()))
+        return false;
+    rememberSound();
+    mutator.forget();
+    restoreSound (state);
+    soundName = file.getFileNameWithoutExtension();
+    factoryIndex = -1;
+    return true;
 }
 
 void SwarmProcessor::loadFactoryPreset (int index)
 {
     if (! juce::isPositiveAndBelow (index, factoryPresetNames().size()))
         return;
-    Patch patch;
-    anks::OscillatorLayout layout {};
-    float cycleSeconds = 0.0f;
-    switch (index)
-    {
-        case 1:
-            patch.centerA = 0.9f; patch.densityA = 3.0f; patch.tuneB = -12.0f;
-            patch.mix = 0.24f; patch.widthB = 0.0f; patch.cutoff = 820.0f;
-            patch.voiceFilter = 1.0f; patch.filterEnv = 0.45f;
-            break;
-        case 2:
-            patch.attack = 0.44f; patch.release = 2.4f; patch.detuneA = 36.0f; patch.detuneB = 54.0f;
-            patch.spreadB = 0.7f; patch.panMotionA = 0.55f; patch.ampMotionB = 0.33f;
-            patch.voiceFilter = 1.0f; patch.cutoff = 2600.0f; patch.keyTrack = 0.5f; patch.delayMix = 0.18f;
-            break;
-        case 3:
-            patch.attack = 0.005f; patch.decay = 0.075f; patch.sustain = 0.13f; patch.release = 0.13f;
-            patch.voiceFilter = 1.0f; patch.cutoff = 440.0f; patch.filterEnv = 0.83f; patch.filterDecay = 0.085f;
-            patch.resonance = 0.12f; patch.delayMix = 0.14f; patch.routeDepth2 = 0.57f;
-            break;
-        case 4:
-            patch.centerA = 0.22f; patch.centerB = 0.37f; patch.tuneB = 12.0f; patch.mix = 0.31f;
-            patch.shapeA = 0.26f; patch.drive = 0.34f; patch.routeDepth2 = 0.28f;
-            break;
-        case 5:
-            patch.cutoff = 1750.0f; patch.resonance = 0.27f; patch.shapeB = 0.8f; patch.pulseB = 0.38f;
-            patch.sustain = 0.73f; patch.voiceFilter = 1.0f; patch.filterEnv = 0.16f; patch.keyTrack = 0.28f;
-            cycleSeconds = 2.4f;
-            break;
-        case 6:
-            patch.tuneB = 7.0f; patch.mix = 0.41f; patch.spreadA = -0.75f; patch.spreadB = 0.65f;
-            patch.shapeB = 0.67f; patch.pulseB = 0.26f; patch.ampMotionA = 0.45f; patch.panMotionB = 0.7f;
-            patch.voiceFilter = 1.0f; patch.filterMode = 0.35f; patch.cutoff = 3200.0f;
-            patch.keyTrack = 0.55f; patch.routeDepth2 = 0.44f; patch.delayMix = 0.10f;
-            break;
-        case 7:
-            patch.densityA = 1.0f; patch.densityB = 3.0f; patch.tuneB = -12.0f;
-            patch.shapeA = 0.8f; patch.pulseA = 0.26f; patch.mix = 0.41f;
-            patch.cutoff = 770.0f; patch.resonance = 0.28f; patch.drive = 0.32f;
-            patch.voiceFilter = 1.0f; patch.filterEnv = 0.62f; patch.filterDecay = 0.12f;
-            break;
-        case 8:
-            patch.tuneB = -12.0f; patch.widthA = 0.23f; patch.widthB = 0.16f;
-            patch.shapeA = 0.43f; patch.shapeB = 0.67f; patch.pulseB = 0.63f;
-            patch.mix = 0.65f; patch.cutoff = 510.0f; patch.drive = 0.53f;
-            patch.sustain = 0.81f; patch.decay = 0.21f; patch.release = 0.18f;
-            break;
-        case 9:
-            patch.densityA = 3.0f; patch.densityB = 1.0f; patch.centerA = 0.86f;
-            patch.widthA = 0.12f; patch.widthB = 0.0f; patch.motionB = 0.0f; patch.tuneB = -12.0f;
-            patch.mix = 0.35f; patch.shapeA = 0.95f; patch.cutoff = 940.0f; patch.drive = 0.22f;
-            patch.voiceFilter = 1.0f; patch.filterEnv = 0.33f; patch.routeDepth2 = 0.31f;
-            break;
-        case 10:
-            patch.centerA = 0.49f; patch.tuneB = 12.0f; patch.mix = 0.21f; patch.detuneA = 42.0f;
-            patch.cutoff = 7200.0f; patch.drive = 0.21f; patch.attack = 0.012f;
-            patch.release = 0.25f; patch.delayMix = 0.19f; patch.delayTime = 0.23f;
-            break;
-        case 11:
-            patch.tuneB = 7.0f; patch.cutoff = 3800.0f; patch.widthA = 0.91f; patch.widthB = 0.94f;
-            patch.attack = 0.021f; patch.sustain = 0.76f; patch.voiceFilter = 1.0f; patch.filterEnv = 0.42f;
-            patch.filterDecay = 0.17f; patch.resonance = 0.24f; patch.delayMix = 0.17f;
-            break;
-        case 12:
-            patch.densityA = 1.0f; patch.densityB = 3.0f; patch.mix = 0.20f; patch.shapeA = 0.92f;
-            patch.pulseA = 0.14f; patch.cutoff = 4750.0f; patch.keyTrack = 0.66f; patch.voiceFilter = 1.0f;
-            patch.release = 0.27f; patch.delayMix = 0.24f; patch.delayTime = 0.41f;
-            break;
-        case 13:
-            patch.cutoff = 420.0f; patch.filterEnv = 0.92f; patch.filterDecay = 0.045f;
-            patch.voiceFilter = 1.0f; patch.attack = 0.006f; patch.decay = 0.065f;
-            patch.sustain = 0.07f; patch.release = 0.18f; patch.delayMix = 0.31f; patch.delayTime = 0.24f;
-            break;
-        case 14:
-            patch.tuneB = 12.0f; patch.shapeB = 0.91f; patch.pulseB = 0.18f; patch.cutoff = 2050.0f;
-            patch.voiceFilter = 1.0f; patch.filterMode = 0.47f; patch.resonance = 0.35f;
-            patch.attack = 0.005f; patch.sustain = 0.06f; patch.decay = 0.16f; patch.release = 0.35f;
-            break;
-        case 15:
-            patch.centerA = 0.7f; patch.shapeA = 0.51f; patch.tuneB = -12.0f; patch.cutoff = 680.0f;
-            patch.voiceFilter = 1.0f; patch.filterEnv = 0.77f; patch.filterDecay = 0.16f;
-            patch.attack = 0.008f; patch.sustain = 0.23f; patch.decay = 0.26f; patch.release = 0.48f;
-            patch.routeDepth2 = 0.6f;
-            break;
-        case 16:
-            patch.attack = 1.2f; patch.release = 2.8f; patch.cutoff = 2250.0f; patch.detuneA = 49.0f;
-            patch.mix = 0.29f; patch.panMotionA = 0.67f; patch.panMotionB = 0.65f;
-            patch.delayMix = 0.26f; patch.delayTime = 0.61f;
-            break;
-        case 17:
-            patch.attack = 0.63f; patch.release = 3.0f; patch.densityA = 5.0f; patch.tuneB = 12.0f;
-            patch.shapeA = 0.42f; patch.mix = 0.23f; patch.cutoff = 3800.0f; patch.filterMode = 0.29f;
-            patch.voiceFilter = 1.0f; patch.keyTrack = 0.55f; patch.delayMix = 0.19f;
-            layout[0][1] = { -12.0f, -0.65f, 0.31f };
-            layout[0][5] = { 7.0f, 0.55f, 0.29f };
-            break;
-        case 18:
-            patch.attack = 0.78f; patch.release = 2.3f; patch.voiceFilter = 1.0f; patch.filterMode = 0.33f;
-            patch.cutoff = 1060.0f; patch.keyTrack = 0.82f; patch.resonance = 0.29f;
-            patch.lfoRate = 0.26f; patch.lfoMix = 0.36f; patch.lfoPoly = 0.64f; patch.delayMix = 0.21f;
-            break;
-        case 19:
-            patch.tuneB = 12.0f; patch.mix = 0.48f; patch.centerA = 0.79f; patch.centerB = 0.68f;
-            patch.cutoff = 4900.0f; patch.attack = 0.12f; patch.release = 1.3f;
-            layout[0][0] = { -12.0f, -0.4f, 0.48f };
-            layout[0][6] = { 12.0f, 0.64f, 0.52f };
-            break;
-        case 20:
-            patch.centerA = 0.77f; patch.tuneB = 7.0f; patch.detuneB = 24.0f; patch.cutoff = 2700.0f;
-            patch.filterEnv = 0.21f; patch.voiceFilter = 1.0f; patch.attack = 0.26f; patch.release = 1.1f;
-            layout[1][1] = { -7.0f, -0.6f, 0.55f };
-            layout[1][5] = { 7.0f, 0.7f, 0.43f };
-            break;
-        case 21:
-            patch.mix = 0.57f; patch.detuneA = 7.0f; patch.detuneB = 11.0f; patch.cutoff = 5750.0f;
-            patch.attack = 0.07f; patch.release = 0.57f; patch.centerB = 0.21f; patch.widthB = 0.31f;
-            layout[1] = { anks::OscillatorEdit { 0.0f, -0.5f, 0.86f }, { 4.0f, -0.3f, 0.45f },
-                { 7.0f, 0.3f, 0.7f }, { 12.0f, 0.0f, 0.46f }, { 16.0f, 0.47f, 0.26f },
-                { 19.0f, -0.35f, 0.29f }, { 24.0f, 0.66f, 0.14f } };
-            break;
-        case 22:
-            patch.shapeA = 0.44f; patch.shapeB = 0.89f; patch.cutoff = 1320.0f; patch.tuneB = 12.0f;
-            patch.voiceFilter = 1.0f; patch.keyTrack = 0.45f; patch.filterMode = 0.29f;
-            patch.delayMix = 0.28f; patch.delayTime = 0.33f; cycleSeconds = 1.6f;
-            break;
-        case 23:
-            patch.densityA = 3.0f; patch.centerA = 0.79f; patch.cutoff = 870.0f; patch.shapeB = 0.64f;
-            patch.pulseB = 0.23f; patch.voiceFilter = 1.0f; patch.filterEnv = 0.31f; patch.drive = 0.39f;
-            patch.attack = 0.009f; patch.release = 0.24f; cycleSeconds = 1.2f;
-            break;
-        case 24:
-            patch.voiceFilter = 1.0f; patch.cutoff = 3250.0f; patch.shapeB = 0.68f; patch.pulseB = 0.76f;
-            patch.lfoRate = 0.42f; patch.lfoMix = -0.32f; patch.lfoPoly = 0.57f;
-            patch.attack = 0.12f; patch.release = 0.86f; patch.delayMix = 0.24f; cycleSeconds = 4.8f;
-            break;
-        default: break;
-    }
-    if (index == 2 || index == 16 || index == 17 || index == 18)
-    {
-        patch.chorusMix = 0.22f; patch.chorusRate = 0.38f;
-        patch.reverbMix = 0.21f; patch.reverbDecay = 3.2f;
-    }
-    else if (index == 13 || index == 14 || index == 24)
-    {
-        patch.reverbMix = 0.17f; patch.reverbDecay = 1.8f;
-    }
+    rememberSound();
+    mutator.forget();
+    const auto sound = presets::build (index);
+    const auto cycleSeconds = sound.cycleSeconds;
     clearMorphTrims();
-    replaceOscillators (layout);
-    applyLivePatch (patch);
+    replaceOscillators (sound.layout);
+    applyLivePatch (sound.patch);
     {
         const std::lock_guard<std::mutex> guard (sceneWriteMutex);
-        auto corner = patch;
-        scenes[0].store (corner);
-        corner.detuneA = std::clamp (patch.detuneA + 21.0f, 0.0f, 60.0f);
-        corner.detuneB = std::clamp (patch.detuneB + 17.0f, 0.0f, 60.0f);
-        corner.widthA = 1.0f; corner.widthB = 1.0f;
-        scenes[1].store (corner);
-        corner = patch;
-        corner.cutoff = std::max (100.0f, patch.cutoff * 0.35f);
-        corner.centerA = 0.84f;
-        scenes[2].store (corner);
-        corner.shapeB = 0.8f; corner.pulseB = 0.22f; corner.panMotionB = 0.65f;
-        corner.cutoff = std::min (18000.0f, patch.cutoff * 1.7f);
-        scenes[3].store (corner);
+        for (size_t i = 0; i < scenes.size(); ++i)
+            scenes[i].store (sound.corners[i]);
     }
+    cornerNames = sound.cornerNames;
+    soundName = factoryPresetNames()[index];
+    factoryIndex = index;
     motion.restore ({});
     if (cycleSeconds > 0.0f)
     {
@@ -597,15 +588,14 @@ void SwarmProcessor::loadFactoryPreset (int index)
             motion.setLane (0, lane, true, 4);
         }
     }
-    const auto choice = [this] (const char* id, int value)
-    {
-        auto* parameter = parameters.getParameter (id);
-        parameter->setValueNotifyingHost (parameter->convertTo0to1 (static_cast<float> (value)));
-    };
-    choice ("voiceSource1", 0);
-    choice ("voiceTarget1", 0);
-    choice ("voiceSource2", index == 6 ? 4 : (index == 4 ? 3 : 1));
-    choice ("voiceTarget2", index == 6 ? 5 : 2);
+    setChoice ("voiceSource1", static_cast<float> (sound.sources[0]));
+    setChoice ("voiceTarget1", static_cast<float> (sound.destinations[0]));
+    setChoice ("voiceSource2", static_cast<float> (sound.sources[1]));
+    setChoice ("voiceTarget2", static_cast<float> (sound.destinations[1]));
+    setChoice ("voiceMode", static_cast<float> (sound.voiceMode));
+    setChoice ("morphX", sound.morphX);
+    setChoice ("morphY", sound.morphY);
+    setChoice ("morphOn", sound.morphing ? 1.0f : 0.0f);
 }
 
 anks::VoiceRoutes SwarmProcessor::readVoiceRoutes() const noexcept
@@ -716,6 +706,7 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     }
     engine.setOscillatorLayout (getOscillatorLayout());
     engine.setVoiceRoutes (readVoiceRoutes());
+    engine.setVoiceMode (static_cast<anks::VoiceMode> (std::clamp (juce::roundToInt (voiceMode->load (std::memory_order_relaxed)), 0, 2)));
     MotionSequencer::HostClock clock;
     if (motion.followsHost())
         if (auto* playHead = getPlayHead())
@@ -753,6 +744,20 @@ void SwarmProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
                 else
                     engine.noteOff (note);
         }
+    }
+
+    if (const int wanted = previewNote.exchange (-1, std::memory_order_relaxed); wanted >= 0)
+    {
+        if (soundingPreview >= 0)
+            engine.noteOff (soundingPreview);
+        soundingPreview = wanted;
+        previewRemaining = static_cast<int> (samplesPerMeterDecaySecond * 0.9);
+        engine.noteOn (wanted, 0.82f);
+    }
+    if (soundingPreview >= 0 && (previewRemaining -= numSamples) <= 0)
+    {
+        engine.noteOff (soundingPreview);
+        soundingPreview = -1;
     }
 
     float peak = 0.0f;
@@ -811,12 +816,18 @@ void SwarmProcessor::getStateInformation (juce::MemoryBlock& destination)
     {
         juce::ValueTree child { "Scene" };
         child.setProperty ("index", s, nullptr);
+        if (cornerNames[static_cast<size_t> (s)].isNotEmpty())
+            child.setProperty ("name", cornerNames[static_cast<size_t> (s)], nullptr);
         const auto p = getScene (s);
         for (size_t i = 0; i < patchFields.size(); ++i)
             child.setProperty ("p" + juce::String (static_cast<int> (i)), p.*patchFields[i], nullptr);
         sceneState.addChild (child, -1, nullptr);
     }
     state.addChild (sceneState, -1, nullptr);
+    juce::ValueTree identity { "Sound" };
+    identity.setProperty ("name", soundName, nullptr);
+    identity.setProperty ("factory", factoryIndex, nullptr);
+    state.addChild (identity, -1, nullptr);
     juce::ValueTree trimState { "MorphTrims" };
     for (size_t i = 0; i < patchIds.size(); ++i)
     {
@@ -852,6 +863,13 @@ void SwarmProcessor::setStateInformation (const void* data, int size)
     {
         auto restored = juce::ValueTree::fromXml (*xml);
         if (! restored.isValid() || ! restored.hasType (parameters.state.getType())) return;
+        const auto identity = restored.getChildWithName ("Sound");
+        soundName = identity.isValid() ? identity["name"].toString().substring (0, 60) : juce::String ("Son du projet");
+        factoryIndex = static_cast<int> (identity.getProperty ("factory", -1));
+        if (! juce::isPositiveAndBelow (factoryIndex, factoryPresetNames().size()))
+            factoryIndex = -1;
+        if (identity.isValid()) restored.removeChild (identity, nullptr);
+        cornerNames = {};
         const auto scenesNode = restored.getChildWithName ("SwarmScenes");
         if (scenesNode.isValid())
         {
@@ -861,6 +879,7 @@ void SwarmProcessor::setStateInformation (const void* data, int size)
                 const auto child = scenesNode.getChild (childIndex);
                 const int slot = static_cast<int> (child.getProperty ("index", -1));
                 if (slot < 0 || slot >= 4) continue;
+                cornerNames[static_cast<size_t> (slot)] = child["name"].toString().substring (0, 16);
                 Patch patch;
                 for (size_t i = 0; i < patchFields.size(); ++i)
                 {
@@ -919,6 +938,7 @@ void SwarmProcessor::setStateInformation (const void* data, int size)
         // Old projects retain the original oscillator mode and eight-note limit.
         appendMissing ("voiceBudget", 3.0f);
         appendMissing ("oscQuality", 0.0f);
+        appendMissing ("voiceMode", 0.0f);
         appendMissing ("voiceSource1", 0.0f);
         appendMissing ("voiceSource2", 1.0f);
         appendMissing ("voiceTarget1", 0.0f);

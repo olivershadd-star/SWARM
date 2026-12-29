@@ -1,12 +1,13 @@
 #include "SequencerEditor.h"
+#include "AnksLook.h"
 
 namespace
 {
-const auto plotBackground = juce::Colour (0xff171522);
-const auto bright = juce::Colour (0xfff8f5ff);
-const auto muted = juce::Colour (0xffbbb6ce);
-const auto accent = juce::Colour (0xffc7baff);
-const auto recordingColour = juce::Colour (0xffff81b5);
+const auto plotBackground = look::screen;
+const auto bright = look::text;
+const auto muted = look::dim;
+const auto accent = look::amber;
+const auto recordingColour = look::red;
 constexpr auto intervals = MotionSequencer::intervals;
 }
 
@@ -78,9 +79,11 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.setColour (plotBackground);
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+        g.fillRect (getLocalBounds());
+        g.setColour (look::screenEdge);
+        g.drawRect (getLocalBounds(), 1);
         const auto bounds = area();
-        g.setFont (juce::FontOptions (10.0f));
+        g.setFont (look::font (10.0f));
         for (int i = 0; i <= 8; ++i)
         {
             const int x = juce::roundToInt (bounds.getX() + static_cast<float> (i) * bounds.getWidth() / 8.0f);
@@ -110,7 +113,7 @@ public:
         {
             const juce::Graphics::ScopedSaveState guard (g);
             g.reduceClipRegion (bounds.toNearestInt());
-            g.strokePath (path, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
+            g.strokePath (path, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved));
         }
         if (head >= 0)
         {
@@ -239,44 +242,24 @@ private:
     float viewStart = 0.0f, viewSpan = 1.0f;
 };
 
-SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobNames)
-    : processor (p), plot (std::make_unique<CurveView> (*this))
+SequencerEditor::SequencerEditor (SwarmProcessor& p, const std::array<juce::String, MotionSequencer::fieldCount>& knobNames)
+    : processor (p), names (knobNames), plot (std::make_unique<CurveView> (*this))
 {
     setComponentID ("sequencer");
     recording.reserve (4096);
-    for (size_t i = 0; i < names.size(); ++i)
-    {
-        const bool inA = i < 3 || (i >= 13 && i < 16) || (i >= 31 && i < 33);
-        const bool inB = (i >= 3 && i < 6) || (i >= 16 && i < 19) || (i >= 33 && i < 35);
-        names[i] = juce::String (inA ? "A " : (inB ? "B " : "")) + juce::String::fromUTF8 (knobNames[i]);
-    }
     for (size_t i = 0; i < lanes.size(); ++i)
     {
         const juce::String number (static_cast<int> (i + 1));
-        lanes[i].setButtonText ("Piste " + number);
+        lanes[i].setButtonText ("PISTE " + number);
         lanes[i].setComponentID ("seq-track-" + number);
-        lanes[i].onClick = [this, i]
-        {
-            stopRecord();
-            learning = false;
-            selectedLane = i;
-            selectedPoint = selectedNode = 0;
-            readLane();
-        };
+        lanes[i].onClick = [this, i] { selectLane (i); };
         addAndMakeVisible (lanes[i]);
     }
     scopeMenu.setComponentID ("seq-scope");
     scopeMenu.addItemList ({ "Commun (LIVE)", "Coin A", "Coin B", "Coin C", "Coin D" }, 1);
     scopeMenu.setSelectedId (1, juce::dontSendNotification);
     scopeMenu.setTooltip (juce::String::fromUTF8 ("En MORPH, une piste de coin remplace la piste commune à cet endroit. Modifier cette piste crée sa variante."));
-    scopeMenu.onChange = [this]
-    {
-        stopRecord();
-        learning = false;
-        selectedScope = static_cast<size_t> (std::max (0, scopeMenu.getSelectedId() - 1));
-        selectedPoint = selectedNode = 0;
-        readLane();
-    };
+    scopeMenu.onChange = [this] { selectScope (static_cast<size_t> (std::max (0, scopeMenu.getSelectedId() - 1))); };
     addAndMakeVisible (scopeMenu);
     useShared.setComponentID ("seq-shared");
     useShared.setTooltip (juce::String::fromUTF8 ("Retire la variante de ce coin pour cette piste."));
@@ -288,12 +271,7 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     };
     addChildComponent (useShared);
     play.setComponentID ("seq-play");
-    play.onClick = [this]
-    {
-        lane.playing = ! lane.playing;
-        writeLane (lane.playing);
-        refreshStatus();
-    };
+    play.onClick = [this] { togglePlay(); };
     record.setComponentID ("seq-record");
     record.setColour (juce::TextButton::buttonOnColourId, recordingColour.darker (0.58f));
     record.onClick = [this] { toggleRecord(); };
@@ -310,11 +288,7 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     };
     learn.setComponentID ("seq-learn");
     learn.setTooltip ("Clique puis tourne le potard que tu veux lier");
-    learn.onClick = [this]
-    {
-        learning = ! learning;
-        refreshStatus();
-    };
+    learn.onClick = [this] { toggleLearn(); };
     segments.setComponentID ("seq-segments");
     segments.setTooltip ("Ajoute et deplace des points. La courbure s'applique au segment suivant.");
     segments.onClick = [this]
@@ -388,7 +362,7 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     };
     for (auto* control : { static_cast<juce::Component*> (&grid), static_cast<juce::Component*> (&zoom),
                            static_cast<juce::Component*> (&copyShape), static_cast<juce::Component*> (&pasteShape) })
-        addChildComponent (*control);
+        addAndMakeVisible (*control);
     for (auto* button : { &play, &record, &rebound, &learn, &segments, &undo, &removeNode })
         addAndMakeVisible (*button);
 
@@ -396,13 +370,14 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
     {
         label.setText (juce::String::fromUTF8 (name), juce::dontSendNotification);
         label.setColour (juce::Label::textColourId, muted);
-        label.setFont (juce::FontOptions (12.0f));
+        label.setFont (look::font (11.0f));
         label.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (label);
     };
     setupLabel (durationLabel, "Boucle");
     setupLabel (pointTimeLabel, "Point");
     setupLabel (pointLevelLabel, "Niveau");
+    setupLabel (targetLabel, "Destinations et profondeur");
     setupLabel (status, "");
     const auto setupSlider = [this] (juce::Slider& slider, const char* id, const char* suffix, int digits, int width)
     {
@@ -411,8 +386,7 @@ SequencerEditor::SequencerEditor (SwarmProcessor& p, const char* const* knobName
         slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, width, 20);
         slider.setTextValueSuffix (suffix);
         slider.setNumDecimalPlacesToDisplay (digits);
-        slider.setColour (juce::Slider::trackColourId, accent.withAlpha (0.45f));
-        slider.setColour (juce::Slider::thumbColourId, accent);
+        slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
         addAndMakeVisible (slider);
     };
     setupSlider (bpm, "seq-bpm", " BPM", 1, 84);
@@ -567,15 +541,13 @@ void SequencerEditor::refreshStatus()
     grid.setVisible (segmentMode);
     bend.setVisible (segmentMode);
     zoom.setVisible (segmentMode);
-    copyShape.setVisible (segmentMode);
-    pasteShape.setVisible (segmentMode);
     zoom.setEnabled (! capturing);
     copyShape.setEnabled (! capturing);
     pasteShape.setEnabled (! capturing && clipboard.has_value());
     removeNode.setEnabled (! capturing && selectedNode > 0 && selectedNode + 1 < lane.nodeCount);
     bend.setEnabled (! capturing && selectedNode + 1 < lane.nodeCount);
     grid.setEnabled (! capturing);
-    play.setButtonText (lane.playing ? "Stop" : "Lecture");
+    play.setButtonText (lane.playing ? "STOP" : "LECTURE");
     play.setToggleState (lane.playing, juce::dontSendNotification);
     record.setToggleState (capturing, juce::dontSendNotification);
     learn.setToggleState (learning, juce::dontSendNotification);
@@ -612,8 +584,6 @@ void SequencerEditor::refreshStatus()
 
 void SequencerEditor::refresh()
 {
-    if (! isVisible())
-        return;
     const auto updated = processor.motion.getRevision (selectedLane, selectedScope);
     if (updated != revision && (updated & 1u) == 0 && recordingField < 0)
         readLane();
@@ -716,6 +686,7 @@ void SequencerEditor::moveNode (size_t index, float level)
 
 void SequencerEditor::stroke (size_t from, float start, size_t to, float end)
 {
+    processor.motion.setSourceName (selectedLane, {}, selectedScope);
     lane.nodeCount = 0;
     if (from != to)
     {
@@ -891,73 +862,137 @@ MotionSequencer::Curve SequencerEditor::recordedCurve (double seconds) const
     return values;
 }
 
-void SequencerEditor::visibilityChanged()
+void SequencerEditor::selectLane (size_t index)
 {
-    if (! isVisible() && (armed || recordingField >= 0))
-        stopRecord();
-    if (! isVisible() && learning)
-    {
-        learning = false;
-        refreshStatus();
-    }
+    if (index >= lanes.size() || index == selectedLane)
+        return;
+    stopRecord();
+    learning = false;
+    selectedLane = index;
+    selectedPoint = selectedNode = 0;
+    readLane();
+}
+
+void SequencerEditor::selectScope (size_t scope)
+{
+    if (scope >= MotionSequencer::scopeCount || scope == selectedScope)
+        return;
+    stopRecord();
+    learning = false;
+    selectedScope = scope;
+    scopeMenu.setSelectedId (static_cast<int> (scope) + 1, juce::dontSendNotification);
+    selectedPoint = selectedNode = 0;
+    readLane();
+}
+
+void SequencerEditor::togglePlay()
+{
+    if (isRecording())
+        return;
+    lane.playing = ! lane.playing;
+    writeLane (lane.playing);
+    refreshStatus();
+}
+
+void SequencerEditor::toggleLearn()
+{
+    if (isRecording())
+        return;
+    learning = ! learning;
+    refreshStatus();
+}
+
+void SequencerEditor::drawOn (size_t index, size_t from, float start, size_t to, float end, bool begins)
+{
+    if (isRecording())
+        return;
+    selectLane (index);
+    if (begins)
+        rememberLane();
+    stroke (from, start, to, end);
+}
+
+void SequencerEditor::linkField (size_t index, size_t field)
+{
+    selectLane (index);
+    learning = true;
+    startKnobGesture (field, 0.0f);
+    learning = false;
+    refreshStatus();
+}
+
+void SequencerEditor::applyGesture (size_t index, const MotionSequencer::Curve& curve, float seconds, const juce::String& name)
+{
+    selectLane (index);
+    stopRecord();
+    rememberLane();
+    lane.nodeCount = 0;
+    lane.beatDivision = 0;
+    lane.curve = curve;
+    lane.seconds = seconds;
+    lane.recorded = lane.playing = true;
+    // A lane that drives nothing would be silent: open the filter with it.
+    if (std::none_of (lane.routes.begin(), lane.routes.end(), [] (const auto& route) { return route.field >= 0; }))
+        lane.routes[0] = { static_cast<int> (SwarmProcessor::fieldIndex ("cutoff")), 0.7f };
+    writeLane (true);
+    processor.motion.setSourceName (selectedLane, name, selectedScope);
+    refreshControls();
 }
 
 void SequencerEditor::resized()
 {
-    auto content = getLocalBounds().reduced (12, 10);
-    auto transport = content.removeFromTop (27);
-    for (auto& tab : lanes)
-        tab.setBounds (transport.removeFromLeft (64).reduced (2, 1));
-    record.setBounds (transport.removeFromRight (53).reduced (2, 1));
-    play.setBounds (transport.removeFromRight (66).reduced (2, 1));
-    segments.setBounds (transport.removeFromLeft (68).reduced (2, 1));
-    undo.setBounds (transport.removeFromLeft (60).reduced (2, 1));
+    auto content = getLocalBounds().reduced (11, 0).withTrimmedTop (33).withTrimmedBottom (11);
+    const auto put = [] (juce::Rectangle<int>& row, juce::Component& item, int width) { item.setBounds (row.removeFromLeft (width)); row.removeFromLeft (6); };
 
-    content.removeFromTop (4);
-    auto scopeRow = content.removeFromTop (24);
-    scopeMenu.setBounds (scopeRow.removeFromLeft (147).reduced (2, 1));
-    useShared.setBounds (scopeRow.removeFromLeft (134).reduced (2, 1));
-    content.removeFromTop (4);
+    auto transport = content.removeFromTop (26);
+    for (auto& tab : lanes)
+        put (transport, tab, 64);
+    transport.removeFromLeft (8);
+    put (transport, scopeMenu, 118);
+    put (transport, useShared, 128);
+    record.setBounds (transport.removeFromRight (56));
+    transport.removeFromRight (6);
+    play.setBounds (transport.removeFromRight (72));
+    transport.removeFromRight (6);
+    learn.setBounds (transport.removeFromRight (56));
+    status.setBounds (transport.reduced (6, 0));
+    content.removeFromTop (7);
 
     auto timing = content.removeFromTop (26);
-    learn.setBounds (timing.removeFromRight (57).reduced (2, 1));
-    rebound.setBounds (timing.removeFromRight (75).reduced (2, 1));
-    durationLabel.setBounds (timing.removeFromLeft (52));
-    duration.setBounds (timing.reduced (3, 0));
-    content.removeFromTop (5);
+    put (timing, beatDivision, 104);
+    durationLabel.setBounds (timing.removeFromLeft (46));
+    put (timing, duration, 224);
+    put (timing, hostClock, 96);
+    bpm.setBounds (timing.removeFromLeft (190));
+    undo.setBounds (timing.removeFromRight (72));
+    content.removeFromTop (8);
 
-    auto clockRow = content.removeFromTop (23);
-    beatDivision.setBounds (clockRow.removeFromLeft (113).reduced (2, 1));
-    hostClock.setBounds (clockRow.removeFromRight (100).reduced (2, 0));
-    bpm.setBounds (clockRow.reduced (4, 0));
-    content.removeFromTop (4);
-
-    auto routing = content.removeFromBottom (57);
+    auto routing = content.removeFromBottom (54);
+    targetLabel.setBounds (content.removeFromBottom (18));
+    auto tools = content.removeFromBottom (26);
+    content.removeFromBottom (8);
+    put (tools, segments, 84);
+    put (tools, rebound, 76);
+    put (tools, copyShape, 60);
+    put (tools, pasteShape, 60);
+    pointTimeLabel.setBounds (tools.removeFromLeft (36));
+    put (tools, pointTime, 126);
+    pointLevelLabel.setBounds (tools.removeFromLeft (44));
+    put (tools, pointLevel, 126);
+    plot->setBounds (content);
     if (segmentMode)
     {
-        auto segmentRow = content.removeFromBottom (24);
-        grid.setBounds (segmentRow.removeFromLeft (82));
-        zoom.setBounds (segmentRow.removeFromLeft (62).reduced (2, 1));
-        copyShape.setBounds (segmentRow.removeFromLeft (52).reduced (2, 1));
-        pasteShape.setBounds (segmentRow.removeFromLeft (52).reduced (2, 1));
-        removeNode.setBounds (segmentRow.removeFromRight (60).reduced (2, 1));
-        bend.setBounds (segmentRow.reduced (4, 0));
+        auto extra = content.removeFromTop (26);
+        plot->setBounds (content.withTrimmedTop (4));
+        put (extra, grid, 90);
+        put (extra, zoom, 80);
+        put (extra, removeNode, 80);
+        bend.setBounds (extra.removeFromLeft (300));
     }
-    auto inspector = content.removeFromBottom (28);
-    pointTimeLabel.setBounds (inspector.removeFromLeft (41));
-    pointTime.setBounds (inspector.removeFromLeft (88));
-    inspector.removeFromLeft (6);
-    pointLevelLabel.setBounds (inspector.removeFromLeft (46));
-    pointLevel.setBounds (inspector.removeFromLeft (88));
-    status.setBounds (inspector.withTrimmedLeft (8));
-    auto preview = content.removeFromRight (80).withTrimmedLeft (8);
-    morphPreviewBounds = preview.withHeight (preview.getWidth());
-    plot->setBounds (content);
-
     for (size_t i = 0; i < targets.size(); ++i)
     {
-        auto slot = routing.removeFromLeft (routing.getWidth() / static_cast<int> (targets.size() - i)).reduced (2, 2);
-        targets[i].setBounds (slot.removeFromTop (25));
-        depths[i].setBounds (slot);
+        auto slot = routing.removeFromLeft (routing.getWidth() / static_cast<int> (targets.size() - i)).withTrimmedRight (i == 2 ? 0 : 10);
+        targets[i].setBounds (slot.removeFromTop (26));
+        depths[i].setBounds (slot.withTrimmedTop (4));
     }
 }

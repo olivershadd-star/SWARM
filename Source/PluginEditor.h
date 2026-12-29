@@ -1,6 +1,8 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "AnksLook.h"
+#include <functional>
 
 class SequencerEditor;
 
@@ -13,57 +15,63 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    static constexpr int designWidth = 1280, designHeight = 720;
+    enum class View { swarms, tone, playing, modulation, oscillators, mutator, library, curves };
+    void showView (View);
+
 private:
-    class Theme final : public juce::LookAndFeel_V4
-    {
-        void drawRotarySlider (juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
-    };
-    class Control;
+    class Knob;
+    class Choice;
+    class Page;
+    class SwarmsPage;
+    class TonePage;
+    class PlayingPage;
+    class ModulationPage;
+    class OscillatorsPage;
+    class MutatorPage;
+    class LibraryPage;
+    class CurvesPage;
     class MorphPad;
-    SwarmProcessor& processor;
-    Theme theme;
-    std::array<std::unique_ptr<Control>, anks::patchFields.size()> controls;
-    std::unique_ptr<MorphPad> pad;
-    std::unique_ptr<SequencerEditor> sequencer;
-    std::array<juce::TextButton, 4> recallButtons, saveButtons;
-    juce::TextButton hearA { "A seul" }, hearB { "B seul" };
-    juce::ToggleButton morph { "MORPH" };
-    juce::TextButton editCorner, resetTrims { "RAZ retouches" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> morphAttachment;
-    juce::TextButton audition { "Jouer un accord" };
-    std::unique_ptr<juce::MidiKeyboardComponent> keyboard;
-    juce::Label modeLabel, voiceCount;
-    juce::ComboBox voiceBudget, dspQuality;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> voiceAttachment, qualityAttachment;
-    juce::TextButton modulationTab { "Modulation" }, effectsTab { "Delay" };
-    juce::TextButton voicesTab { "Voix" }, spreadsTab { "Essaims" }, routesTab { "Routage" };
-    juce::TextButton oscillatorsTab { "Oscillateurs" }, resetOscillator { "Reinitialiser" };
-    juce::ComboBox oscillatorBank, oscillatorSlot;
-    std::array<juce::Slider, 3> oscillatorFields;
-    anks::OscillatorLayout displayedOscillators {};
-    void refreshOscillatorEditor();
-    juce::ComboBox presetMenu;
-    juce::TextButton openPreset { "Ouvrir" }, savePreset { "Sauver" };
-    std::array<juce::ComboBox, 2> routeSources, routeTargets;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>, 2> sourceLinks, targetLinks;
-    std::unique_ptr<juce::FileChooser> presetChooser;
-    juce::TextButton morpherView { "Morpher" }, sequencerView;
-    enum class LowerPanel { modulation, delay, voices, spreads, routing, oscillators };
-    LowerPanel lowerPanel = LowerPanel::modulation;
-    bool showingSequencer = false;
-    void selectLowerPanel (LowerPanel);
+    class Strip;
+    class Surface;
+
+    // Every control goes through here, so LIVE, MORPH and corner editing behave alike everywhere.
+    void setField (size_t field, float value);
+    float shownValue (size_t field) const { return editedPatch.*anks::patchFields[field]; }
+    bool isMorphing() const { return processor.parameters.getRawParameterValue ("morphOn")->load() >= 0.5f; }
+    void setParameter (const char* id, float value);
     void choosePresetFile (bool save);
-    void showSequencer (bool);
-    juce::Rectangle<int> header, bankA, bankB, morphPanel, master, keyboardRow;
-    bool viewingMorph = false;
+    void refreshPresetMenu();
+    void mutate();
+    void timerCallback() override;
+
+    SwarmProcessor& processor;
+    look::Theme theme;
+    std::unique_ptr<Surface> surface;
+    std::unique_ptr<SequencerEditor> sequencer;
+    std::vector<std::unique_ptr<Page>> pages;
+    std::unique_ptr<Strip> strip;
+    std::vector<Knob*> knobs;
+    std::vector<Choice*> choices;
+    View view = View::swarms;
+
+    struct Tab { juce::TextButton button; View view; };
+    std::vector<std::unique_ptr<Tab>> tabs;
+    juce::ComboBox presetMenu, voiceBudget, dspQuality;
+    juce::TextButton previousPreset { "<" }, nextPreset { ">" }, savePreset { "ENREGISTRER" }, openPreset { "OUVRIR" },
+                     mutateButton { "MUTER" }, undoButton { "ANNULER" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> voiceAttachment, qualityAttachment;
+    std::unique_ptr<juce::FileChooser> presetChooser;
+    juce::Array<juce::File> userSounds;
+    juce::String shownSound;
+    juce::String helpText;
+
+    anks::Patch playedPatch, editedPatch;
+    anks::OscillatorLayout shownOscillators {};
     bool editingCorner = false;
     int editedScene = 0;
-    anks::Patch displayedPatch;
-    juce::Rectangle<int> envelopePlot, meterBox, cutoffReadout;
-    int meterPixels = 0;
-    int displayedCutoff = 9500;
-
-    void timerCallback() override;
+    float animation = 0.0f;
+    int meterSegments = 0, shownVoices = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SwarmEditor)
 };

@@ -1,16 +1,16 @@
 # SWARM / 01 — dossier technique / passation Codex
 
-Version 0.12.0.
+Version 0.14.0.
 
 ## Intention artistique
 
-Synthétiseur à empilements de dents de scie et morphing, fidèle dans l'esprit graphique et l'ergonomie expressive au Super*Saw de Native Instruments, mais avec une identité ANKS originale. Design sombre, accents rose pour Swarm A et vert acide pour Swarm B, Morpher central. Ne pas transformer l'interface en machine industrielle noire/rouille, et ne pas copier pixels/ressources/propriétés intellectuelles NI.
+Synthétiseur à deux essaims et morphing, tourné vers les sons sombres, sales et métalliques. Depuis la 0.14, l'interface suit le modèle ANKS Labs de MORPHOR et MODULAR : noir, rouge, or, écrans ambrés, logo rouge. L'ancienne charte rose et verte est abandonnée à la demande de l'auteur. Aucune ressource de Native Instruments n'est utilisée.
 
 **KICK reste indépendant.** Pas d'héritage ni refactoring du moteur Behringer : les deux projets ont des vocations différentes.
 
 ## Modules et routage v0.8
 
-- **JUCE** : entrée MIDI, APVTS, quatre scènes de 56 valeurs, budget de voix
+- **JUCE** : entrée MIDI, APVTS, quatre scènes de 80 valeurs, budget de voix
   et qualité par instance, sortie stéréo.
 - **Moteur C++17** : jusqu’à 16 notes. Chaque note a jusqu’à sept oscillateurs
   dans chacune des deux banques, une enveloppe et une phase de modulation.
@@ -93,3 +93,14 @@ met à jour ses coefficients tous les 16 échantillons lorsque nécessaire.
 Voir [l’étude comparative et les mesures](RECHERCHE_SUPERSAW.md) pour le
 trajet du bus et le coût relevé. La validation de cette version sous Windows
 et dans Ableton reste propre à l’environnement cible.
+
+## Moteur 0.14
+
+- **Trajet** : essaims → métal (par note) → filtre (par note ou commun) → somme → grave propre / saleté → tôle → blocage du continu → chorus → délai → réverbération → volume → arrondi des crêtes au-dessus de 0,8.
+- **Volumes** : la somme d'un essaim est normalisée par l'énergie (racine de la somme des carrés) et non plus par l'amplitude. La compensation de la saturation est calculée pour un signal de niveau courant à chaque changement de réglage, donc la compression reste audible. `soundGain` égalise les sons d'usine, coin par coin. Les valeurs viennent d'une mesure de sonie ITU-R BS.1770.
+- **Vie** : chaque oscillateur suit une marche au hasard qui revient au centre, avec sa propre lenteur, plus une dérive commune à l'essaim. L'écart typique reste sous 10 centièmes. Les départs de phase, les temps d'enveloppe, le niveau et la coupure varient légèrement d'une note à l'autre. À zéro, deux notes sont identiques à l'échantillon près.
+- **Filtres** : propre (SVF linéaire), crémeux (quatre pôles, saturation dans la boucle, grave en partie rendu), agressif (SVF dont la résonance bute sur son propre plafond). La résonance baisse dans le grave.
+- **Grave propre** : séparation Linkwitz-Riley de 12 dB par octave, seule la partie haute passe dans la saleté. Anticrénelage du premier ordre en qualité Précis.
+- **Métal** : trois sinus représentent chaque essaim et modulent l'autre, en anneau ou en FM tonale. La tôle est une banque de 16 modes aux rapports de plaque.
+- **Compatibilité** : les nouveaux champs sont ajoutés à la fin. Leur valeur par défaut est neutre à l'ouverture d'un ancien état.
+- **Mutator** : la même variation est appliquée aux potards et aux quatre coins. Chaque essai est écouté hors ligne par une copie du moteur, refusé s'il est muet, puis ramené au niveau du départ.

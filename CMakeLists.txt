@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ANKS_Swarm_01 VERSION 0.13.0 LANGUAGES C CXX)
+project(ANKS_Swarm_01 VERSION 0.14.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,11 +41,19 @@ target_sources(ANKS_Swarm_01 PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.h
     Source/PluginEditor.cpp
+    Source/AnksLook.h
+    Source/AnksLook.cpp
     Source/MotionSequencer.h
     Source/MotionSequencer.cpp
     Source/SequencerEditor.h
     Source/SequencerEditor.cpp
+    Source/PresetLibrary.h
+    Source/PresetLibrary.cpp
+    Source/Mutator.h
+    Source/Mutator.cpp
     Source/DSP/SwarmEngine.h
+    Source/DSP/Character.h
+    Source/DSP/SpaceEffects.h
     Source/DSP/BandLimited.h
 )
 
@@ -87,6 +95,9 @@ if (ANKS_BUILD_DSP_TESTS)
     add_executable(swarm_quality_test Tests/test_quality.cpp)
     target_compile_features(swarm_quality_test PRIVATE cxx_std_17)
     add_test(NAME SwarmQuality COMMAND swarm_quality_test)
+    add_executable(swarm_character_test Tests/test_character.cpp)
+    target_compile_features(swarm_character_test PRIVATE cxx_std_17)
+    add_test(NAME SwarmCharacter COMMAND swarm_character_test)
     add_executable(swarm_controls_test Tests/test_controls.cpp)
     target_link_libraries(swarm_controls_test PRIVATE ANKS_Swarm_01)
     target_include_directories(swarm_controls_test PRIVATE
