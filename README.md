@@ -1,4 +1,4 @@
-# ANKS LABS / SWARM (version 0.15.0)
+# ANKS LABS / SWARM (version 0.15.1)
 
 Un synthétiseur à deux essaims d'oscillateurs qui se frottent, se salissent et deviennent métal. Pour Windows 64 bits, en VST3 (Ableton Live) et en application autonome.
 
@@ -9,7 +9,12 @@ Un synthétiseur à deux essaims d'oscillateurs qui se frottent, se salissent et
 ## Installer
 
 - **Application autonome** : télécharge le ZIP « Portable », clic droit, **Extraire tout**, puis lance `ANKS SWARM 01.exe`. Dans **Options**, choisis ta sortie son et ton clavier MIDI. Pour entendre quelque chose tout de suite, clique **ACCORD TEST** ou **PIANO**.
+- **Maschine+** : télécharge `SWARM-MaschinePlus-Linux-x64.zip` et suis [la notice](docs/MASCHINE_PLUS.md).
 - **Ableton Live** : télécharge le ZIP « VST3 », extrais-le, puis copie le dossier `ANKS SWARM 01.vst3` dans `C:\Program Files\Common Files\VST3`. Relance l'analyse des plugins dans Live.
+
+## Ce que change la 0.15.1
+
+**SWARM pour la Maschine+** de Native Instruments : un VST à mettre sur sa carte SD, avec les 41 sons, le pad et les réglages sur les potards. [Installation et pages](docs/MASCHINE_PLUS.md). Sous Windows, rien ne change.
 
 ## Ce que change la 0.15.0
 

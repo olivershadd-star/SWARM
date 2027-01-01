@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   pull_request:
 
+env:
+  SWARM_VERSION: 0.15.1
+
 jobs:
   build:
     runs-on: windows-2022
@@ -26,3 +29,80 @@ jobs:
           name: ANKS-Swarm-01-Windows-Release
           path: build/packages/Release/*.zip
           if-no-files-found: error
+  maschine:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils de compilation Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-12 libfreetype6-dev libfontconfig1-dev libx11-dev libxrandr-dev \
+            libxinerama-dev libxcursor-dev libxext-dev libasound2-dev
+      - name: Compiler et tester SWARM pour la Maschine+
+        run: |
+          set -e
+          cmake -S Maschine -B build-maschine -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12
+          cmake --build build-maschine --target test_maschine SwarmMaschine_VST3 -j4
+          build-maschine/test_maschine_artefacts/Release/test_maschine
+      - name: Verifier les regles de la Maschine+
+        run: |
+          set -e
+          curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+          unzip -o -q pv.zip
+          bundle=build-maschine/SwarmMaschine_artefacts/Release/VST3/SWARM.vst3
+          so="$bundle/Contents/x86_64-linux/SWARM.so"
+          glibc=$(objdump -T "$so" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          [ "$(printf '%s\nGLIBC_2.35\n' "$glibc" | sort -V | tail -1)" = "GLIBC_2.35" ]
+          if objdump -p "$so" | grep NEEDED | grep -qE 'libstdc\+\+|libasound|libjack|libcurl'; then
+            echo "Bibliotheque interdite"; exit 1
+          fi
+          ymm=$(objdump -d "$so" | grep -c '%ymm' || true)
+          [ "$ymm" = "0" ]
+          ./pluginval --strictness-level 8 --skip-gui-tests --validate-in-process --validate "$bundle"
+      - name: Preparer le ZIP Maschine+
+        run: |
+          set -e
+          stage="SWARM-MaschinePlus-Linux-x64-${{ env.SWARM_VERSION }}"
+          mkdir "$stage"
+          cp -r build-maschine/SwarmMaschine_artefacts/Release/VST3/SWARM.vst3 "$stage/"
+          cp docs/MASCHINE_PLUS.md "$stage/LISEZ-MOI-MASCHINE-PLUS.md"
+          cp LICENSE "$stage/LICENCE.txt"
+          zip -qr SWARM-MaschinePlus-Linux-x64.zip "$stage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SWARM-MaschinePlus
+          path: "SWARM-MaschinePlus-Linux-x64.zip"
+          if-no-files-found: error
+  publish:
+    needs: [build, maschine]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -l
+          test "$(ls *.zip | wc -l)" = 3
+          cat > notes.md <<'NOTES'
+          ## SWARM pour la Maschine+
+
+          Un instrument VST à mettre sur la carte SD de la **Maschine+** de Native Instruments (système 2.4.0 ou plus récent) : les 41 sons, le pad sur deux potards, et tous les réglages du son. Télécharge **SWARM-MaschinePlus-Linux-x64.zip** : la notice en français est dedans.
+
+          ## Pour Windows
+
+          Rien ne change depuis la 0.15.0. **Portable** : l'application autonome. **VST3** : pour Ableton Live.
+
+          Version expérimentale. Les tests automatiques passent, l'essai sur une vraie Maschine+ reste à faire. Licence AGPL-3.0, code source dans ce dépôt.
+          NOTES
+          gh release create "v$SWARM_VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "SWARM $SWARM_VERSION — Windows x64 et Maschine+" --prerelease --notes-file notes.md *.zip

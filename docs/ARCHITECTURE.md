@@ -1,6 +1,6 @@
 # SWARM / 01 — dossier technique / passation Codex
 
-Version 0.15.0.
+Version 0.15.1.
 
 ## Intention artistique
 
